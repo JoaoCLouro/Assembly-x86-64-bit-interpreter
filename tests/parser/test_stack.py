@@ -79,17 +79,23 @@ class TestSegmentMapperStackDeepBoundaries(unittest.TestCase):
 
     def test_push_arguments_empty_and_special_strings(self):
         """Verify handling of empty argument strings or strings containing spaces."""
-        self.mapper.registers.read_reg.side_effect = [0x200, 0x190, 0x180]  # type: ignore #tyo
+
+        from unittest.mock import call
+
+        self.mapper.registers.read_reg.side_effect = [0x200, 0x190]  # type: ignore #tyo
 
         argv = ["", "arg with spaces"]
         addresses = self.mapper.push_arguments(argv)
 
-        # Verify null terminator configurations for strings
-        empty_str_expected = b"\x00"
-        spaced_str_expected = (b"arg with spaces" + b"\x00")[::-1]
-
-        self.mapper.memory.push.assert_any_call(empty_str_expected)  # type: ignore #tyo
-        self.mapper.memory.push.assert_any_call(spaced_str_expected)  # type: ignore #tyo
+        self.assertEqual(
+            self.mapper.memory.push.call_args_list,  # type: ignore #tyo
+            [
+                call(b"\x00secaps "),
+                call(b"htiw gra"),
+                call(b"\x00"),  # empty string ""
+                call(b"\x00"),  # argv terminator
+            ],
+        )
         self.assertEqual(addresses, [0x200, 0x190])
 
     # ==========================================

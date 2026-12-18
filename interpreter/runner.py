@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import json
 import os
 import sys
 
@@ -25,67 +26,119 @@ Flags:
                         interpreter didn't end on an irrecoverable error.
   -q, --quiet           Suppress the "CPU State Code" / "Final State" printout.
   -h, --help            Show this message and exit.
-  --                    Toggles collection of the simulated program's own
-                        argv. Everything between a -- and the next -- (or
-                        end of the command line) is passed through as an
-                        argument to the simulated program.
+  --                    End of interpreter flags. Everything after the first --
+                        is forwarded verbatim as argv to the simulated program.
+
+Combined short boolean flags (such as -ds, -sq, -dq) and --option=value forms
+(--num-rep=<base>, --output=<path>) are also supported.
 
 Examples:
   python main.py program.asm
   python main.py program.asm -d -- arg1 arg2
+  python main.py program.asm -s -- -d --help -- arg-after-dd
   python main.py program.asm -s -r 16 -o state.json
   python main.py program.asm -q -o state.json
 """
 
+SHORT_BOOL_FLAGS = frozenset({"d", "s", "q"})
+KNOWN_FLAGS = frozenset(
+    {
+        "-d",
+        "-s",
+        "-q",
+        "--quiet",
+        "-r",
+        "--num-rep",
+        "-o",
+        "--output",
+        "-h",
+        "--help",
+        "--",
+    }
+)
 
-def main():
+
+def _is_known_flag(token: str) -> bool:
+    """Return True if token matches a recognized interpreter flag."""
+    return (
+        token in KNOWN_FLAGS
+        or token.startswith(("--num-rep=", "--output="))
+        or (
+            token.startswith("-")
+            and not token.startswith("--")
+            and len(token) > 2
+            and set(token[1:]).issubset(SHORT_BOOL_FLAGS)
+        )
+    )
+
+
+def main() -> None:
     """
-    Main function to initialize and run the assembly interpreter.\n
-    Requires a file path as a command line argument or user input.
-    Prompts for command line arguments after validating the file path.\n
-    CLI Usage: python main.py /path/to/assembly_file.asm -d (debugging_flags) -- <interpreter_arguments>\n
-    The -- flag is used to separate the interpreter's arguments from the assembly file path.\n
-    Supported interpreter arguments:]\n -d (debugging_flags)\n -s (strick mode)  -- (separates interpreter arguments from the assembly file path)\n
-    -r/--num-rep <base>, -o/--output <path>, -q/--quiet, -h/--help\n
-    Debugging flags can be set to enable or disable debugging mode.\n
-    Strick mode disables debugging and arguments prompting if missing.\n
+    Main function to initialize and run the assembly interpreter.
+
+    Requires an assembly file path as the first command-line argument (or prompts
+    interactively if omitted or missing).
+
+    CLI Usage:
+        python main.py <path-to-assembly-file> [flags] [-- program-args...]
+
+    Supported interpreter flags:
+        -d, -s, -q/--quiet, -r/--num-rep <base>, -o/--output <path>, -h/--help
+        -- ends interpreter flag parsing and forwards all remaining tokens
+        verbatim to the simulated program.
 
     Author: João Carrilho Louro
 
     :return: None
     :rtype: None
     :requires: segment_mapper.py, control_unit.py, storage.py
-    :example: python main.py /path/to/assembly_file.asm
+    :example: python main.py /path/to/assembly_file.asm -s -- arg1 arg2
     :note: Ensure the assembly file exists at the specified path.
     """
-    if "-h" in sys.argv or "--help" in sys.argv:
+    cli_tokens = sys.argv[1:]
+    pre_dd = cli_tokens[: cli_tokens.index("--")] if "--" in cli_tokens else cli_tokens
+    if "-h" in pre_dd or "--help" in pre_dd:
         print(HELP_TEXT)
         return
 
-    Storage.clean_cache()  # Clean cache before starting
-
-    file: str = ""
-
+    file: str
     if len(sys.argv) < 2:
         file = get_file()
     else:
-        file = sys.argv[1]
-        if not valid_file(file):
-            file = get_file()
+        first_arg = sys.argv[1]
+        if first_arg == "--":
+            print(
+                "Error: expected <path-to-assembly-file> before '--'.",
+                file=sys.stderr,
+            )
+            sys.exit(2)
+        if first_arg.startswith("-") and not os.path.isfile(first_arg):
+            print(
+                f"Error: expected <path-to-assembly-file> before flags "
+                f"(got '{first_arg}').",
+                file=sys.stderr,
+            )
+            sys.exit(2)
+        file = first_arg if valid_file(first_arg) else get_file()
 
-    # seen_flags lookup:
-    # first index = debugging_flags, second index = strick_mode
-    # first index of each = seen, second index of each = enabled
-    # 0 = -d (debugging_flags)
-    # 1 = -s (strick mode)
-    (flags, argv, num_rep, output_path, quiet) = parse_args(sys.argv[2:])
+    try:
+        # flags is [debugging, strict_mode]
+        flags, argv, num_rep, output_path, quiet = parse_args(sys.argv[2:])
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(2)
 
-    if argv is None:
-        argvcount: int = 0
-    else:
-        argvcount: int = len(argv)
+    argvcount: int = len(argv) if argv is not None else 0
+
+    Storage.clean_cache()  # Clean cache before loading the program
 
     loader: Segment_Mapper = Segment_Mapper(file, argvcount, argv)
+    if loader.exit_status != ExitCode.SUCCESS:
+        code = (
+            loader.exit_status.value if isinstance(loader.exit_status.value, int) else 1
+        )
+        sys.exit(code)
+
     # -d forces debugging ON directly. -s (without -d) forces it OFF
     # without prompting. If neither flag is present, fall back to the
     # interactive prompt.
@@ -95,6 +148,7 @@ def main():
         debugging = False
     else:
         debugging = is_debugging()
+
     cpu: Control_Unit = Control_Unit(loader)
 
     if debugging:
@@ -114,18 +168,15 @@ def main():
 
 def get_file() -> str:
     """
-    Get the file path from command line arguments or user input.
+    Prompt the user until a path to an existing assembly file is provided.
 
-    :return: The file path
+    :return: The validated file path
     :rtype: str
     """
-    file_path: str = ""
-    if len(sys.argv) != 2 or not valid_file(sys.argv[1]):
-        while file_path == "":
-            file_path = input("Enter the full path to the assembly file: ")
-            if not valid_file(file_path):
-                file_path = ""
-    return file_path if file_path else sys.argv[1]
+    while True:
+        file_path = input("Enter the full path to the assembly file: ").strip()
+        if file_path and valid_file(file_path):
+            return file_path
 
 
 def valid_file(file_path: str) -> bool:
@@ -150,7 +201,6 @@ def get_args() -> list[str] | None:
     :return: List of command line arguments or None
     :rtype: list[str] | None
     """
-
     user_input: str = input(
         "Enter command-line arguments separated by spaces (or press Enter for none): "
     )
@@ -162,18 +212,23 @@ def parse_args(
     args_list: list[str],
 ) -> tuple[list[bool], list[str] | None, int, str | None, bool]:
     """
-    Parse command line arguments from a list.
+    Parse command line flags for the runner and collect program arguments after '--'.
 
-    :param args_list: List of command line arguments
+    '--' follows POSIX end-of-flags semantics: every token after the first '--'
+    is forwarded verbatim to the simulated program without flag parsing.
+
+    :param args_list: List of command line tokens following the assembly file path
     :type args_list: list[str]
     :return: A tuple of (seen_flags [debugging, strict_mode], the simulated
         program's argv or None, the numeric base to print/export state in,
         the output JSON path or None, and whether -q/--quiet was given)
     :rtype: (list[bool], list[str] | None, int, str | None, bool)
+    :raises ValueError: If an unknown option or unexpected positional argument
+        appears before '--'.
     """
-    accept_args_state: bool = False
-    seen_args: list[bool] = [False, False]  # [debugging, strick_mode]
-    parsed_args: list[str] | None = []
+    seen_args: list[bool] = [False, False]  # [debugging, strict_mode]
+    parsed_args: list[str] = []
+    saw_double_dash = False
     num_rep: int = 10
     output_path: str | None = None
     quiet: bool = False
@@ -181,69 +236,106 @@ def parse_args(
     i = 0
     while i < len(args_list):
         arg = args_list[i]
+
+        if arg == "--":
+            saw_double_dash = True
+            parsed_args = args_list[i + 1 :]
+            break
+
         if arg == "-d":
             seen_args[0] = True
         elif arg == "-s":
             seen_args[1] = True
-        elif arg == "-q" or arg == "--quiet":
+        elif arg in ("-q", "--quiet"):
             quiet = True
-        elif arg == "-r" or arg == "--num-rep":
-            i += 1
-            if i >= len(args_list):
-                print(f"{arg} requires a value (2, 8, 10, or 16). Defaulting to 10.")
-            else:
-                try:
-                    candidate = int(args_list[i])
-                    if candidate in (2, 8, 10, 16):
-                        num_rep = candidate
-                    else:
-                        print(
-                            f"{candidate} is not a supported numeric base (2, 8, 10, 16). Defaulting to 10."
-                        )
-                except ValueError:
+        elif (
+            arg.startswith("-")
+            and not arg.startswith("--")
+            and len(arg) > 2
+            and set(arg[1:]).issubset(SHORT_BOOL_FLAGS)
+        ):
+            for flag in arg[1:]:
+                if flag == "d":
+                    seen_args[0] = True
+                elif flag == "s":
+                    seen_args[1] = True
+                elif flag == "q":
+                    quiet = True
+        elif arg in ("-r", "--num-rep") or arg.startswith("--num-rep="):
+            if arg.startswith("--num-rep="):
+                raw = arg.split("=", 1)[1]
+                if not raw:
                     print(
-                        f"'{args_list[i]}' is not a valid integer for {arg}. Defaulting to 10."
+                        "--num-rep requires a value (2, 8, 10, or 16). "
+                        "Defaulting to 10."
                     )
-        elif arg == "-o" or arg == "--output":
-            i += 1
-            if i >= len(args_list):
-                print(f"{arg} requires a destination path. Output export skipped.")
-            else:
-                output_path = args_list[i]
-        else:
-            if arg == "--":
-                accept_args_state = not accept_args_state
+                    i += 1
+                    continue
+            elif i + 1 >= len(args_list) or _is_known_flag(args_list[i + 1]):
+                print(f"{arg} requires a value (2, 8, 10, or 16). Defaulting to 10.")
                 i += 1
                 continue
-            if accept_args_state:
-                parsed_args.append(arg)
+            else:
+                i += 1
+                raw = args_list[i]
+
+            try:
+                candidate = int(raw)
+                if candidate in (2, 8, 10, 16):
+                    num_rep = candidate
+                else:
+                    print(
+                        f"{candidate} is not a supported numeric base "
+                        "(2, 8, 10, 16). Defaulting to 10."
+                    )
+            except ValueError:
+                print(f"'{raw}' is not a valid integer for {arg}. Defaulting to 10.")
+        elif arg in ("-o", "--output") or arg.startswith("--output="):
+            if arg.startswith("--output="):
+                val = arg.split("=", 1)[1]
+                if val:
+                    output_path = val
+                else:
+                    print(f"{arg} requires a destination path. Output export skipped.")
+            elif i + 1 >= len(args_list) or _is_known_flag(args_list[i + 1]):
+                print(f"{arg} requires a destination path. Output export skipped.")
+                i += 1
+                continue
+            else:
+                i += 1
+                output_path = args_list[i]
+        else:
+            raise ValueError(
+                f"Unknown option or unexpected argument: '{arg}'. "
+                "Put program arguments after '--'."
+            )
         i += 1
 
-    if (
-        not parsed_args and not seen_args[1]
-    ):  # If no arguments are provided and strick mode is not enabled, prompt for arguments
-        parsed_args = get_args()
-    return seen_args, parsed_args, num_rep, output_path, quiet
+    # Prompt interactively only when neither '--', program args, nor -s was given.
+    if not saw_double_dash and not parsed_args and not seen_args[1]:
+        final_args: list[str] | None = get_args()
+    else:
+        final_args = parsed_args if parsed_args else None
+
+    return seen_args, final_args, num_rep, output_path, quiet
 
 
-def is_debugging():
+def is_debugging() -> bool:
     """
     Verifies if the program should be run in debugging mode.
 
     :return: True if debug is wanted, False otherwise
     :rtype: bool
     """
-    debugging: int = -1
-    while debugging == -1:
-        answer: str = input("Run debugging mode? (yes/no)")
+    while True:
+        answer: str = input("Run debugging mode? (yes/no): ").strip().lower()
         match answer:
             case "yes":
-                debugging = 1
+                return True
             case "no":
-                debugging = 0
+                return False
             case _:
                 continue
-    return debugging == 1
 
 
 def export_state(path: str, state: dict[str, int | str], exit_code: ExitCode) -> None:
@@ -259,10 +351,6 @@ def export_state(path: str, state: dict[str, int | str], exit_code: ExitCode) ->
     :type state: dict[str, int | str]
     :param exit_code: The ExitCode returned by cpu.run()
     """
-    import json
-
-    from interpreter.exit_codes import ExitCode
-
     if exit_code == ExitCode.IRRECOVERABLE_ERROR:
         print("Interpreter ended on an irrecoverable error! Export skipped.")
         return
@@ -272,7 +360,7 @@ def export_state(path: str, state: dict[str, int | str], exit_code: ExitCode) ->
         print(f"Invalid output path! Parent directory does not exist: {parent_dir}")
         return
 
-    with open(path, "w") as file:
+    with open(path, "w", encoding="utf-8") as file:
         json.dump(state, file, indent=4)
     print(f"State exported to {path}")
 

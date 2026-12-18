@@ -1106,7 +1106,8 @@ class Segment_Mapper:
         for arg in reversed(argv):
             # Reverses arg_bytes to give the correct push order
             arg_bytes = (arg.encode("utf-8") + b"\x00")[::-1]
-            self.memory.push(arg_bytes)
+            for i in range(0, len(arg_bytes), 8):
+                self.memory.push(arg_bytes[i : i + 8])
             addresses.append(self.registers.read_reg("rsp"))
         self.memory.push(b"\x00")
         return addresses

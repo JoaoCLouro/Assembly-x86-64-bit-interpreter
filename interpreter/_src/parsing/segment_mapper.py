@@ -124,8 +124,10 @@ class Segment_Mapper:
             self._load_text()
             self._initialize_stack(argvcount, argv, self.memory, self.stack_limit)
             self._parse_section()
-        except SystemExit:
-            self.exit_status = ExitCode.IRRECOVERABLE_ERROR
+        except SystemExit as e:
+            self.exit_status = (
+                e.code if isinstance(e.code, ExitCode) else ExitCode.IRRECOVERABLE_ERROR
+            )
 
     # -----------------------
     # PROGRAM LOADING
@@ -251,7 +253,7 @@ class Segment_Mapper:
                 current_rip = self._load_timed_data(tokens, section, current_rip)
             elif len(tokens) > 3 or Segment_Mapper._any_string(tokens[2:]):
                 current_rip = self._load_multiple_data(
-                    formatted_tokens, section, current_rip
+                    formatted_tokens, section, current_rip, raw_line=tokens
                 )
             else:
                 current_rip = self._load_single_data(tokens, section, current_rip)
@@ -338,8 +340,8 @@ class Segment_Mapper:
         :rtype: bool
         """
         match line:
-            case [_, "times", count, size_spec, val] if (
-                self._is_numeric(count) or self.is_constant(count)
+            case [_, "times", count, size_spec, val] if self._is_valid_count(
+                count
             ) and (self._is_valid_value(val) or self.is_constant(val)):
                 return self._valid_size_specifier(size_spec, section)
             case _:
@@ -360,8 +362,9 @@ class Segment_Mapper:
         :return: updated pointer to the Address in use to store values in the Data_memory object
         :rtype: Address
         """
-        # times to declare a variable data
-        times: int = int(line[2])
+        # times to declare a variable data (supports decimal, hex, and constants)
+        raw_count = self._resolve_operand_value(line[2])
+        times: int = raw_count if isinstance(raw_count, int) else int(raw_count, 0)
         # size declaration of the variable
         number_of_bytes: int = SIZE_DIRECTIVES[line[3]][0]
         # total number of bytes to allocate
@@ -371,14 +374,31 @@ class Segment_Mapper:
             section, line[0].strip(":"), size, current_rip
         )
 
+        raw_val = self._resolve_operand_value(line[4])
+        if self.is_constant(line[4]):
+            init_val: int | str = (
+                ord(raw_val)
+                if isinstance(raw_val, str) and len(raw_val) == 1
+                else raw_val
+            )
+        elif isinstance(raw_val, str) and Segment_Mapper._is_quoted_string(raw_val):
+            unquoted = Segment_Mapper._parse_string_elem(raw_val)
+            init_val = ord(unquoted) if len(unquoted) == 1 else unquoted
+        else:
+            init_val = raw_val
+
         Segment_Mapper._write_section_to_memory(
-            self.memory, times, number_of_bytes, addresses, current_rip, value=line[4]
+            self.memory, times, number_of_bytes, addresses, current_rip, value=init_val
         )
         current_rip += size
         return current_rip
 
     def _load_multiple_data(
-        self, line: list[str], section: str, current_rip: Address
+        self,
+        line: list[str],
+        section: str,
+        current_rip: Address,
+        raw_line: list[str] | None = None,
     ) -> Address:
         """
         Loads a multiple data declaration into memory. Supports mixing
@@ -404,11 +424,27 @@ class Segment_Mapper:
         """
         number_of_bytes: int = SIZE_DIRECTIVES[line[1]][0]
 
+        # Preserve whether each token was originally quoted so numeric-looking
+        # strings (e.g. '123') are stored as ASCII bytes rather than integers.
+        # When raw_line is omitted, fall back to inspecting line[2:] directly
+        # for compatibility with callers passing quote-stripped tokens.
+        entries: list[tuple[str, bool]] = []
+        if raw_line is not None:
+            for val, raw_val in zip(line[2:], raw_line[2:], strict=True):
+                entries.append((val, Segment_Mapper._is_quoted_string(raw_val)))
+        else:
+            for val in line[2:]:
+                is_quoted = Segment_Mapper._is_quoted_string(val)
+                parsed_val = (
+                    Segment_Mapper._parse_string_elem(val) if is_quoted else val
+                )
+                entries.append((parsed_val, is_quoted))
+
         # Total size must count each string CHARACTER as its own byte-slot,
         # not each string TOKEN as a single number_of_bytes-sized slot.
         size: int = 0
-        for value in line[2:]:
-            if Segment_Mapper._is_numeric(value):
+        for value, is_quoted in entries:
+            if not is_quoted and Segment_Mapper._is_numeric(value):
                 size += number_of_bytes
             else:
                 size += len(value)
@@ -416,8 +452,8 @@ class Segment_Mapper:
         # Initializes the new entry on the correct section
         self._define_segment(section, line[0].strip(":"), size, current_rip)
 
-        for value in line[2:]:
-            if Segment_Mapper._is_numeric(value):
+        for value, is_quoted in entries:
+            if not is_quoted and Segment_Mapper._is_numeric(value):
                 Segment_Mapper._write_section_to_memory(
                     self.memory,
                     1,
@@ -429,8 +465,10 @@ class Segment_Mapper:
                 current_rip += number_of_bytes
             else:
                 for ch in value:
+                    # Pass ord(ch) so digit chars like '5' write ASCII 0x35
+                    # instead of being parsed by int(ch, 0) into 0x05.
                     Segment_Mapper._write_section_to_memory(
-                        self.memory, 1, 1, [current_rip], current_rip, value=ch
+                        self.memory, 1, 1, [current_rip], current_rip, value=ord(ch)
                     )
                     current_rip += 1
         return current_rip
@@ -463,51 +501,49 @@ class Segment_Mapper:
         return current_rip
 
     @staticmethod
-    def _any_string(tokens: list[str]):
+    def _is_quoted_string(token: str) -> bool:
         """
-        Verifies if any element on a token list is a double quoted string (indicator of a stringed string declaration of a variable)
+        Verifies if a token is wrapped in a matching pair of single or double quotes.
         """
-        for elem in tokens:
-            _elem = elem[1:-1]
-            if (
-                _elem.startswith('"')
-                and _elem.endswith('"')
-                or _elem.startswith("'")
-                and _elem.endswith("'")
-            ):
-                return True
-        return False
+        return len(token) >= 2 and (
+            (token.startswith('"') and token.endswith('"'))
+            or (token.startswith("'") and token.endswith("'"))
+        )
+
+    @staticmethod
+    def _any_string(tokens: list[str]) -> bool:
+        """
+        Verifies if any element on a token list is a quoted string literal
+        (indicator of a string declaration of a variable).
+        """
+        return any(Segment_Mapper._is_quoted_string(elem) for elem in tokens)
 
     @staticmethod
     def _format_string(tokens: list[str]) -> list[str]:
         """
-        Formats the elements of a token list into usable string elements. If any of them is a string that is double quoted strips the escaped outer quotes.
+        Formats the elements of a token list into usable string elements. If any of them is a quoted string literal, strips the single outer pair of quotes.
 
         :param tokens: List of elements to format by the declaration conditions
         :type tokens: List[str]
         :returns: List of simplified elements formatted as by the conditions declared
         :rtype: list[str]
         """
-        formatted_tokens = []
-
-        for elem in tokens:
-            if (
-                elem.startswith('"')
-                and elem.endswith('"')
-                or elem.startswith("'")
-                and elem.endswith("'")
-            ):
-                formatted_tokens.append(Segment_Mapper._parse_string_elem(elem))
-            else:
-                formatted_tokens.append(elem)
-        return formatted_tokens
+        return [
+            Segment_Mapper._parse_string_elem(elem)
+            if Segment_Mapper._is_quoted_string(elem)
+            else elem
+            for elem in tokens
+        ]
 
     @staticmethod
     def _parse_string_elem(elem: str) -> str:
         """
-        Removes any outer escaped quotes on a string
+        Removes a single matching pair of outer quotes from a string literal,
+        preserving interior characters (including leading/trailing spaces and commas).
         """
-        return elem.lstrip("\", '").rstrip("\", '")
+        if Segment_Mapper._is_quoted_string(elem):
+            return elem[1:-1]
+        return elem
 
     # ------------------------------
     # section .bss related methods
@@ -544,12 +580,12 @@ class Segment_Mapper:
 
             label: str = tokens[0].rstrip(":")
 
+            raw_count = self._resolve_operand_value(tokens[2])
+            times: int = raw_count if isinstance(raw_count, int) else int(raw_count, 0)
             if "times" in tokens:
-                times: int = int(tokens[2])
                 number_of_bytes: int = SIZE_DIRECTIVES[tokens[3]][0]
             else:
                 # plain reserve form: [label, size_spec, count]
-                times: int = int(tokens[2])
                 number_of_bytes: int = SIZE_DIRECTIVES[tokens[1]][0]
 
             size: int = number_of_bytes * times
@@ -729,7 +765,7 @@ class Segment_Mapper:
                 return -10
             return 0
 
-        elif next_line and next_line[0] != VALID_START + ":":
+        elif next_line and next_line[0] == VALID_START + ":":
             return 1
 
         else:
@@ -782,14 +818,15 @@ class Segment_Mapper:
             sys.exit(ExitCode.CONSTANT_DECLARATION_ERROR)
 
         # Value getting
+        name: str = line[0].rstrip(":")
         value: int | str
         if Segment_Mapper._has_size_calculation(line):
-            variable: str = line[2]
-            value = self.get_size_constant_value(variable, index, line[0])
+            variable: str = line[2][2:]
+            value = self.get_size_constant_value(variable, index, name)
         else:
             value = self.get_constant_value(line[2])
 
-        self.constants[line[0]] = {"line": index, "value": value}
+        self.constants[name] = {"line": index, "value": value}
 
     # ------------------------
     # Constant validation
@@ -804,13 +841,21 @@ class Segment_Mapper:
         :param index: number of that line of the code
         :type index: int
         """
+        if len(line) != 3:
+            print(
+                f"INVALID CONSTANT DECLARATION AT LINE {index}. Exiting program on a SyntaxError..."
+            )
+            sys.exit(ExitCode.CONSTANT_DECLARATION_ERROR)
+            return
         if not self.common_constant_declaration_validation(line, line[1], index):
             sys.exit(ExitCode.CONSTANT_DECLARATION_ERROR)
+            return
         elif not self._is_valid_value(line[2]):
             print(
                 f"INVALID CONSTANT DECLARATION AT LINE {index}. Exiting program on a SyntaxError..."
             )
             sys.exit(ExitCode.CONSTANT_DECLARATION_ERROR)
+            return
         self.constants[line[1]] = {
             "line": index,
             "value": self.get_constant_value(line[2]),
@@ -830,6 +875,29 @@ class Segment_Mapper:
         :rtype: bool
         """
         return label in self.constants
+
+    def _is_valid_count(self, token: str) -> bool:
+        """
+        Verifies if a repetition count token is a numeric literal or a
+        declared constant holding an integer (or numeric string) value.
+        """
+        if self._is_numeric(token):
+            return True
+        if self.is_constant(token):
+            val = self.constants[token]["value"]
+            return isinstance(val, int) or (
+                isinstance(val, str) and Segment_Mapper._is_numeric(val)
+            )
+        return False
+
+    def _resolve_operand_value(self, token: str) -> int | str:
+        """
+        Resolves a token to its declared constant value if present,
+        otherwise returns the token unchanged.
+        """
+        if self.is_constant(token):
+            return self.constants[token]["value"]
+        return token
 
     def common_constant_declaration_validation(
         self, line: list[str], label: str, index: int
@@ -881,7 +949,9 @@ class Segment_Mapper:
         # <label> equ/EQU <value>
         # <label> equ/EQU $-<data/rodata label>     # it's important to not leave spaces between $ and -
 
-        if not self.common_constant_declaration_validation(line, line[0], index):
+        if not self.common_constant_declaration_validation(
+            line, line[0].rstrip(":"), index
+        ):
             return False
 
         elif line[1].lower().rstrip(":") != "equ":
@@ -967,9 +1037,9 @@ class Segment_Mapper:
         :rtype: int | str
         """
         try:
-            # if is int will pass
-            val: int = int(value)
-            return val
+            # Handle 0x/0X hex literals explicitly to match _is_numeric
+            # while keeping leading-zero decimal values like "08" valid
+            return int(value, 16) if value.lower().startswith("0x") else int(value)
         except ValueError:  # triggered if not int
             # removes quotation marks and returns
             return value[1:-1]
@@ -1129,8 +1199,11 @@ class Segment_Mapper:
         :rtype: bool
         """
 
-        stripped = [tok.rstrip(":") for tok in line]
-        return "equ" in stripped or "EQU" in stripped or line[0] == "#define"
+        if not line:
+            return False
+        if line[0] == "#define":
+            return True
+        return len(line) >= 2 and line[1].rstrip(":").lower() == "equ"
 
     @staticmethod
     def _has_size_calculation(line: list[str]) -> bool:
@@ -1143,7 +1216,7 @@ class Segment_Mapper:
         :rtype: bool
         """
         for kword in line:
-            if "$" in kword:
+            if not Segment_Mapper._is_quoted_string(kword) and "$" in kword:
                 return True
         return False
 

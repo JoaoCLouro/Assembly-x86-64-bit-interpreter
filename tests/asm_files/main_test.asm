@@ -25,4 +25,4 @@ _start:
     ; This is a dummy start label
     mov rax, SYSTEM_EXIT
     mov rdi, 0
-    ; The interpreter will start here
+    ; The should interpreter will start here

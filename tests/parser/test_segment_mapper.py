@@ -421,5 +421,301 @@ class TestSegmentMapperStackIsolationBoundary(unittest.TestCase):
         mapper.memory.push.assert_called_once_with((0).to_bytes(8, "little"))
 
 
+class TestEquParsingAndExecution(unittest.TestCase):
+    """Tests for EQU directive detection, validation, value extraction, storage, and section integration."""
+
+    @patch.object(Segment_Mapper, "__init__", return_value=None)
+    def setUp(self, mock_init):
+        self.mapper = Segment_Mapper("dummy.asm")
+        self.mapper.data_segment = {}
+        self.mapper.rodata_segment = {}
+        self.mapper.bss_segment = {}
+        self.mapper.constants = {}
+        self.mapper.labels = {}
+        self.mapper.memory_list = []
+        self.mapper.memory = MagicMock()
+        self.mapper.rip = 0
+
+    # --- Detection (_is_constant_declaration) ---
+
+    def test_is_constant_declaration_accepts_equ_variants_and_define(self):
+        cases = [
+            ["MAX", "equ", "10"],
+            ["MAX", "EQU", "10"],
+            ["MAX", "Equ", "10"],
+            ["MAX", "eQu", "10"],
+            ["MAX", "equ:", "10"],
+            ["MAX:", "equ", "10"],
+            ["#define", "MAX", "10"],
+        ]
+        for line in cases:
+            with self.subTest(line=line):
+                self.assertTrue(Segment_Mapper._is_constant_declaration(line))
+
+    def test_is_constant_declaration_empty_line(self):
+        self.assertFalse(Segment_Mapper._is_constant_declaration([]))
+
+    def test_is_constant_declaration_rejects_non_equ_lines(self):
+        cases = [
+            ["mov", "rax", "1"],
+            ["msg:", "db", '"hello"'],
+            ["equ:", "db", "1"],
+            ["msg", "db", "equ"],
+        ]
+        for line in cases:
+            with self.subTest(line=line):
+                self.assertFalse(Segment_Mapper._is_constant_declaration(line))
+
+    # --- Size calculation detection (_has_size_calculation) ---
+
+    def test_has_size_calculation_ignores_dollar_inside_string_literal(self):
+        self.assertTrue(Segment_Mapper._has_size_calculation(["LEN", "equ", "$-msg"]))
+        self.assertFalse(Segment_Mapper._has_size_calculation(["LEN", "equ", "10"]))
+        self.assertFalse(
+            Segment_Mapper._has_size_calculation(["PRICE", "equ", '"$100"'])
+        )
+        self.assertFalse(Segment_Mapper._has_size_calculation(["SYM", "equ", "'$'"]))
+
+    # --- Common validation (common_constant_declaration_validation) ---
+
+    @patch("builtins.print")
+    def test_common_validation_length_and_name_rules(self, mock_print):
+        self.assertTrue(
+            self.mapper.common_constant_declaration_validation(
+                ["MAX", "equ", "10"], "MAX", 1
+            )
+        )
+        # Wrong token counts (including spaced "$ - msg")
+        for line in (
+            ["MAX", "equ"],
+            ["MAX", "equ", "10", "extra"],
+            ["LEN", "equ", "$", "-", "msg"],
+        ):
+            with self.subTest(line=line):
+                self.assertFalse(
+                    self.mapper.common_constant_declaration_validation(line, line[0], 2)
+                )
+        # Invalid identifiers
+        for bad_name in ("1MAX", "bad-name", "", "db", "resq"):
+            with self.subTest(bad_name=bad_name):
+                self.assertFalse(
+                    self.mapper.common_constant_declaration_validation(
+                        [bad_name, "equ", "10"], bad_name, 3
+                    )
+                )
+
+    @patch("builtins.print")
+    def test_common_validation_rejects_name_already_in_use(self, mock_print):
+        self.mapper.data_segment["d_sym"] = {"size": 4, "addresses": []}
+        self.mapper.rodata_segment["r_sym"] = {"size": 4, "addresses": []}
+        self.mapper.bss_segment["b_sym"] = {"size": 4, "addresses": []}
+        self.mapper.constants["c_sym"] = {"line": 0, "value": 1}
+
+        for name in ("d_sym", "r_sym", "b_sym", "c_sym"):
+            with self.subTest(name=name):
+                self.assertFalse(
+                    self.mapper.common_constant_declaration_validation(
+                        [name, "equ", "1"], name, 4
+                    )
+                )
+
+    # --- EQU syntax validation (is_valid_constant_declaration) ---
+
+    @patch("builtins.print")
+    def test_is_valid_constant_declaration_accepts_valid_values(self, mock_print):
+        self.mapper.data_segment["msg"] = {"size": 5, "addresses": []}
+        self.mapper.rodata_segment["banner"] = {"size": 12, "addresses": []}
+
+        valid_lines = [
+            ["DEC", "equ", "42"],
+            ["ZERO", "EQU", "0"],
+            ["NEG", "Equ", "-7"],
+            ["COLON_KW", "equ:", "9"],
+            ["HEX", "equ", "0x10"],
+            ["HEX_UP", "equ", "0XFF"],
+            ["CHAR", "equ", "'A'"],
+            ["STR", "equ", '"hello"'],
+            ["DATA_LEN", "equ", "$-msg"],
+            ["RODATA_LEN", "EQU", "$-banner"],
+        ]
+        for line in valid_lines:
+            with self.subTest(line=line):
+                self.assertTrue(self.mapper.is_valid_constant_declaration(line, 1))
+
+    @patch("builtins.print")
+    def test_is_valid_constant_declaration_accepts_dollar_in_string(self, mock_print):
+        self.assertTrue(
+            self.mapper.is_valid_constant_declaration(["PRICE", "equ", '"$100"'], 1)
+        )
+        self.assertTrue(
+            self.mapper.is_valid_constant_declaration(["SYM", "equ", "'$'"], 2)
+        )
+
+    @patch("builtins.print")
+    def test_is_valid_constant_declaration_rejects_invalid_lines(self, mock_print):
+        self.mapper.bss_segment["buf"] = {"size": 8, "addresses": []}
+
+        invalid_lines = [
+            ["A", "db", "10"],  # wrong directive
+            ["A", "equ"],  # missing value
+            ["A", "equ", "10", "20"],  # extra token
+            ["A", "equ", "$", "-", "buf"],  # spaces around '-'
+            ["A", "equ", "bare_word"],  # unquoted non-numeric
+            ["A", "equ", "''"],  # empty char literal
+            ["A", "equ", '""'],  # empty string literal
+            ["A", "equ", "0xGG"],  # invalid hex
+            ["A", "equ", "$+buf"],  # invalid operator
+            ["A", "equ", "$-"],  # missing label
+            ["A", "equ", "$-missing"],  # undefined label
+            ["A", "equ", "$-buf"],  # .bss label not allowed
+        ]
+        for line in invalid_lines:
+            with self.subTest(line=line):
+                self.assertFalse(self.mapper.is_valid_constant_declaration(line, 1))
+
+    # --- Size calculation validation (valid_size_calculation) ---
+
+    @patch("builtins.print")
+    def test_valid_size_calculation_data_rodata_and_errors(self, mock_print):
+        self.mapper.data_segment["d_msg"] = {"size": 6, "addresses": []}
+        self.mapper.rodata_segment["r_msg"] = {"size": 9, "addresses": []}
+        self.mapper.bss_segment["b_buf"] = {"size": 16, "addresses": []}
+
+        self.assertTrue(self.mapper.valid_size_calculation(["L1", "equ", "$-d_msg"], 1))
+        self.assertTrue(self.mapper.valid_size_calculation(["L2", "equ", "$-r_msg"], 2))
+
+        for expr in ("$-b_buf", "$-unknown", "$+d_msg", "$-", "d_msg", "$-d_msg-1"):
+            with self.subTest(expr=expr):
+                self.assertFalse(
+                    self.mapper.valid_size_calculation(["LX", "equ", expr], 3)
+                )
+
+    # --- Value extraction (get_constant_value / get_size_constant_value) ---
+
+    def test_get_constant_value_formats(self):
+        self.assertEqual(self.mapper.get_constant_value("0"), 0)
+        self.assertEqual(self.mapper.get_constant_value("550"), 550)
+        self.assertEqual(self.mapper.get_constant_value("-12"), -12)
+        self.assertEqual(self.mapper.get_constant_value("'A'"), "A")
+        self.assertEqual(self.mapper.get_constant_value('"hello"'), "hello")
+
+    def test_get_constant_value_hex(self):
+        self.assertEqual(self.mapper.get_constant_value("0x10"), 16)
+        self.assertEqual(self.mapper.get_constant_value("0XFF"), 255)
+
+    def test_get_size_constant_value(self):
+        self.mapper.data_segment["d_msg"] = {"size": 11, "addresses": []}
+        self.mapper.rodata_segment["r_msg"] = {"size": 4, "addresses": []}
+        self.assertEqual(self.mapper.get_size_constant_value("d_msg", 1, "L1"), 11)
+        self.assertEqual(self.mapper.get_size_constant_value("r_msg", 2, "L2"), 4)
+
+    # --- End-to-end _load_constant ---
+
+    def test_load_constant_stores_literal_equ_values(self):
+        self.mapper._load_constant(["DEC", "equ", "42"], 3)
+        self.mapper._load_constant(["NEG", "EQU", "-5"], 4)
+        self.mapper._load_constant(["STR", "equ", '"abc"'], 5)
+        self.mapper._load_constant(["CH", "equ", "'Z'"], 6)
+
+        self.assertEqual(self.mapper.constants["DEC"], {"line": 3, "value": 42})
+        self.assertEqual(self.mapper.constants["NEG"], {"line": 4, "value": -5})
+        self.assertEqual(self.mapper.constants["STR"], {"line": 5, "value": "abc"})
+        self.assertEqual(self.mapper.constants["CH"], {"line": 6, "value": "Z"})
+
+    def test_load_constant_stores_hex_equ_as_int(self):
+        self.mapper._load_constant(["FLAGS", "equ", "0x10"], 7)
+        self.assertEqual(self.mapper.constants["FLAGS"], {"line": 7, "value": 16})
+
+    def test_load_constant_stores_size_calculation_from_data_and_rodata(self):
+        self.mapper.data_segment["my_string"] = {"size": 10, "addresses": []}
+        self.mapper.rodata_segment["banner"] = {"size": 5, "addresses": []}
+
+        self.mapper._load_constant(["my_len", "equ", "$-my_string"], 5)
+        self.mapper._load_constant(["banner_len", "EQU", "$-banner"], 6)
+
+        self.assertEqual(self.mapper.constants["my_len"], {"line": 5, "value": 10})
+        self.assertEqual(self.mapper.constants["banner_len"], {"line": 6, "value": 5})
+
+    def test_load_constant_strips_trailing_colon_on_name(self):
+        self.mapper._load_constant(["my_const:", "equ", "7"], 2)
+        self.assertIn("my_const", self.mapper.constants)
+        self.assertEqual(self.mapper.constants["my_const"], {"line": 2, "value": 7})
+
+    def test_load_constant_delegates_define_to_load_c_constant(self):
+        # Patch on the class, not the instance, because Segment_Mapper uses __slots__
+        with patch.object(type(self.mapper), "load_c_constant") as mock_load:
+            self.mapper._load_constant(["#define", "MAX_SIZE", "128"], 1)
+            mock_load.assert_called_once_with(["#define", "MAX_SIZE", "128"], 1)
+        self.assertEqual(self.mapper.constants, {})
+
+    @patch("builtins.print")
+    @patch("sys.exit", side_effect=SystemExit(ExitCode.CONSTANT_DECLARATION_ERROR))
+    def test_load_constant_exits_on_invalid_equ_without_storing(
+        self, mock_exit, mock_print
+    ):
+        invalid_lines = [
+            ["BAD", "equ", "unquoted"],
+            ["BAD", "equ", "$-missing"],
+            ["BAD", "equ"],
+        ]
+        for line in invalid_lines:
+            with self.subTest(line=line):
+                with self.assertRaises(SystemExit) as cm:
+                    self.mapper._load_constant(line, 9)
+                self.assertEqual(cm.exception.code, ExitCode.CONSTANT_DECLARATION_ERROR)
+                mock_exit.assert_called_with(ExitCode.CONSTANT_DECLARATION_ERROR)
+        self.assertEqual(self.mapper.constants, {})
+
+    @patch("builtins.print")
+    @patch("sys.exit", side_effect=SystemExit(ExitCode.CONSTANT_DECLARATION_ERROR))
+    def test_load_constant_exits_on_duplicate_equ(self, mock_exit, mock_print):
+        self.mapper._load_constant(["DUP", "equ", "1"], 1)
+        with self.assertRaises(SystemExit) as cm:
+            self.mapper._load_constant(["DUP", "equ", "2"], 2)
+        self.assertEqual(cm.exception.code, ExitCode.CONSTANT_DECLARATION_ERROR)
+        self.assertEqual(self.mapper.constants["DUP"], {"line": 1, "value": 1})
+
+    # --- Section integration (_parse_section / _load_data / fetch_labels) ---
+
+    def test_parse_section_does_not_reprocess_equ_inside_data(self):
+        self.mapper.memory_list = [
+            ["section", ".data"],
+            ["msg:", "db", '"hi"'],
+            ["MAX", "equ", "10"],
+            ["section", ".text"],
+        ]
+        self.mapper.rip = 3
+
+        self.mapper._parse_section()
+
+        self.assertEqual(self.mapper.constants["MAX"], {"line": 2, "value": 10})
+
+    def test_parse_section_loads_standalone_equ_and_skips_empty_lines(self):
+        self.mapper.memory_list = [
+            [],
+            ["COUNT", "equ", "3"],
+            ["section", ".text"],
+        ]
+        self.mapper.rip = 2
+
+        self.mapper._parse_section()
+
+        self.assertEqual(self.mapper.constants["COUNT"], {"line": 1, "value": 3})
+
+    def test_fetch_labels_handles_empty_lines_and_equ_in_text(self):
+        self.mapper.memory_list = [
+            [],
+            ["STEP", "equ", "4"],
+            [],
+            ["loop:"],
+            ["ret"],
+        ]
+
+        self.mapper.fetch_labels(0)
+
+        self.assertEqual(self.mapper.constants["STEP"], {"line": 1, "value": 4})
+        self.assertEqual(self.mapper.labels, {"loop": 3})
+
+
 if __name__ == "__main__":
     unittest.main()

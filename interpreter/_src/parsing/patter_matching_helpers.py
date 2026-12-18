@@ -154,6 +154,8 @@ TOKENS_PATTERN = r"""(?x)
     ".*?"|'.*?'|                  # Strings
     \[.*?\]|                      # Memory access
     \(.*?\)|                      # Parenthesized expressions
+    \#define\b|                   # Preprocessor directive (# escaped due to (?x))
+    \$-\w+|                       # Size calculation expression ($-label)
     [-+]?0[xX][\da-fA-F]+|        # Hex Prefix with sign
     [-+]?\d+[\da-fA-F]*[hH]|      # Hex Suffix with sign
     [-+]?0[bB][01]+|              # Binary prefix with sign

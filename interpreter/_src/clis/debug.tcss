@@ -95,3 +95,32 @@ ScrollBar {
 ScrollBar:hover {
     color: $primary;
 }
+
+Screen.light {
+    background: #e1e1e1;
+    color: #1e1e1e;
+}
+
+Screen.light .program,
+Screen.light .help_wrapper,
+Screen.light .debug_wrapper,
+Screen.light .registers,
+Screen.light #debug_input {
+    background: #e1e1e1;
+    color: #1e1e1e;
+    border: round #fb903e;           /* exact opposite of #046fc1; swap to #a85500 for 4.05:1 contrast */
+    border-title-color: #065cd4;     /* exact opposite of #f9a32b */
+    border-title-background: #e1e1e1;
+}
+
+Screen.light #debug_input:focus {
+    border: double #fb903e;          /* swap to #a85500 if you change the line above */
+}
+
+Screen.light .program Static,
+Screen.light .registers Static,
+Screen.light .help_text,
+Screen.light .debug_output {
+    background: #e1e1e1;
+    color: #1e1e1e;
+}

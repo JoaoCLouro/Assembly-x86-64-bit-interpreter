@@ -16,6 +16,16 @@ from interpreter._src.parsing.patter_matching_helpers import (
 )
 
 
+def _invert_hex_color(hex_color: str) -> str:
+    """Return the exact RGB opposite by XOR-masking against 0xFFFFFF."""
+    return f"#{int(hex_color.lstrip('#'), 16) ^ 0xFFFFFF:06x}"
+
+
+def _invert_style(style: str) -> str:
+    """Replace every #rrggbb color in a Rich style string with its RGB opposite."""
+    return re.sub(r"#[0-9a-fA-F]{6}\b", lambda m: _invert_hex_color(m.group(0)), style)
+
+
 class DebugCLI(App[None]):
     CSS_PATH = "debug.tcss"
 
@@ -25,6 +35,7 @@ class DebugCLI(App[None]):
         self.command_history: list[str] = []
         self.history_index: int = -1
         self._light_mode: bool = False
+        self._log_entries: list[tuple[str, str]] = []
 
     BINDINGS: ClassVar[list[BindingType]] = [
         ("q", "quit", "Quit"),
@@ -74,18 +85,18 @@ class DebugCLI(App[None]):
 
     # Cyan and red stay their own hues in light mode (darkened for contrast instead of inverted).
     ARROW_STYLE_DARK: ClassVar[str] = "bold cyan"
-    ARROW_STYLE_LIGHT: ClassVar[str] = "bold #007a87"
+    ARROW_STYLE_LIGHT: ClassVar[str] = "bold #006673"
     PROMPT_STYLE_DARK: ClassVar[str] = "bold cyan"
-    PROMPT_STYLE_LIGHT: ClassVar[str] = "bold #007a87"
+    PROMPT_STYLE_LIGHT: ClassVar[str] = "bold #006673"
     ERROR_STYLE_DARK: ClassVar[str] = "bold red"
     ERROR_STYLE_LIGHT: ClassVar[str] = "bold #b00020"
     KEYWORD_STYLE_DARK: ClassVar[str] = "bold #ff5f56"
     KEYWORD_STYLE_LIGHT: ClassVar[str] = "bold #b00020"
-    # Other UI/syntax colors use exact RGB inverses (255 - channel) in light mode.
+    # Other UI/syntax colors are XOR-masked to their exact RGB opposites (color ^ 0xFFFFFF).
     LABEL_STYLE_DARK: ClassVar[str] = "bold #a0a0a0"
-    LABEL_STYLE_LIGHT: ClassVar[str] = "bold #5f5f5f"
+    LABEL_STYLE_LIGHT: ClassVar[str] = _invert_style(LABEL_STYLE_DARK)
     INSTRUCTION_STYLE_DARK: ClassVar[str] = "bold #98c379"
-    INSTRUCTION_STYLE_LIGHT: ClassVar[str] = "bold #673c86"
+    INSTRUCTION_STYLE_LIGHT: ClassVar[str] = _invert_style(INSTRUCTION_STYLE_DARK)
 
     @property
     def _arrow_style(self) -> str:
@@ -122,7 +133,7 @@ class DebugCLI(App[None]):
         self.update_panels()
         note = self.debugger.source_note
         if note:
-            self.query_one(".debug_output", RichLog).write(escape(note))
+            self._write_log("plain", escape(note))
         self.query_one("#debug_input").focus()
 
     def on_resize(self) -> None:
@@ -140,6 +151,32 @@ class DebugCLI(App[None]):
         if self.is_mounted:
             self._apply_screen_theme_class()
             self.update_panels()
+            self._refresh_log()
+
+    def _render_log_entry(self, output_log: RichLog, kind: str, content: str) -> None:
+        if kind == "prompt":
+            output_log.write(Text(content, style=self._prompt_style))
+        elif kind == "error":
+            output_log.write(Text(content, style=self._error_style))
+        else:
+            output_log.write(content)
+
+    def _write_log(
+        self, kind: str, content: str, output_log: RichLog | None = None
+    ) -> None:
+        self._log_entries.append((kind, content))
+        target = (
+            output_log
+            if output_log is not None
+            else self.query_one(".debug_output", RichLog)
+        )
+        self._render_log_entry(target, kind, content)
+
+    def _refresh_log(self) -> None:
+        output_log = self.query_one(".debug_output", RichLog)
+        output_log.clear()
+        for kind, content in self._log_entries:
+            self._render_log_entry(output_log, kind, content)
 
     def action_toggle_dark(self) -> None:
         self.theme = (
@@ -178,20 +215,20 @@ class DebugCLI(App[None]):
         event.input.value = ""
 
         output_log = self.query_one(".debug_output", RichLog)
-        output_log.write(Text(f">>> {user_input}", style=self._prompt_style))
+        self._write_log("prompt", f">>> {user_input}", output_log)
 
         tokens = user_input.lower().split()
         if tokens[:2] == ["no", "help"] or tokens[0] in ("nohelp", "nh"):
             extra = tokens[2:] if tokens[:2] == ["no", "help"] else tokens[1:]
             if extra:
-                output_log.write("'no help' takes no arguments.")
+                self._write_log("plain", "'no help' takes no arguments.", output_log)
             else:
                 self._set_help_visible(False, output_log)
             return
 
         if tokens[0] in ("light", "dark"):
             if len(tokens) > 1:
-                output_log.write("Usage: theme [light|dark]")
+                self._write_log("plain", "Usage: theme [light|dark]", output_log)
             else:
                 self._set_theme(tokens[0], output_log)
             return
@@ -202,7 +239,7 @@ class DebugCLI(App[None]):
             elif len(tokens) == 2:
                 self._set_theme(tokens[1], output_log)
             else:
-                output_log.write("Usage: theme [light|dark]")
+                self._write_log("plain", "Usage: theme [light|dark]", output_log)
             return
 
         result = self.debugger.submit(user_input)
@@ -212,9 +249,9 @@ class DebugCLI(App[None]):
             return
 
         for line in result.lines:
-            output_log.write(escape(line))
+            self._write_log("plain", escape(line), output_log)
         if result.output:
-            output_log.write(escape(result.output))
+            self._write_log("plain", escape(result.output), output_log)
 
         self.update_panels()
 
@@ -227,11 +264,10 @@ class DebugCLI(App[None]):
             StopReason.EXITED,
             StopReason.FAULT,
         ):
-            output_log.write(
-                Text(
-                    f"\nExecution stopped: {result.stop.reason.value}",
-                    style=self._error_style,
-                )
+            self._write_log(
+                "error",
+                f"\nExecution stopped: {result.stop.reason.value}",
+                output_log,
             )
 
     def _set_theme(self, mode: str, output_log: RichLog) -> None:
@@ -242,24 +278,28 @@ class DebugCLI(App[None]):
         elif mode == "dark":
             target = "textual-dark"
         else:
-            output_log.write("Usage: theme [light|dark]")
+            self._write_log("plain", "Usage: theme [light|dark]", output_log)
             return
 
         label = "light" if target == "textual-light" else "dark"
         if self.theme == target:
-            output_log.write(f"Already in {label} mode.")
+            self._write_log("plain", f"Already in {label} mode.", output_log)
             return
         self.theme = target
-        output_log.write(f"Switched to {label} mode.")
+        self._write_log("plain", f"Switched to {label} mode.", output_log)
 
     def _set_help_visible(self, visible: bool, output_log: RichLog) -> None:
         help_panel = self.query_one(".help_wrapper", Vertical)
         if help_panel.display == visible:
             state = "shown" if visible else "hidden"
-            output_log.write(f"Help panel is already {state}.")
+            self._write_log("plain", f"Help panel is already {state}.", output_log)
             return
         help_panel.display = visible
-        output_log.write("Help panel shown." if visible else "Help panel hidden.")
+        self._write_log(
+            "plain",
+            "Help panel shown." if visible else "Help panel hidden.",
+            output_log,
+        )
 
     def _cli_help_text(self) -> str:
         lines = self.debugger.help_text().splitlines()

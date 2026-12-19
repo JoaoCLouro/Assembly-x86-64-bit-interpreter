@@ -15,6 +15,11 @@ Screen {
     padding: 1 2;
     overflow-y: scroll;
     overflow-x: auto;
+    padding-left: 0;
+}
+
+.program Static {
+    padding-left: 0;
 }
 
 /* Center Panel: Help, Logs & Input */

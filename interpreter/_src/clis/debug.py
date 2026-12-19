@@ -24,12 +24,32 @@ class DebugCLI(App[None]):
         ("down", "history_down", "Next Command"),
     ]
 
+    # Single-bit flags hidden from individual register rows (TF is dropped).
+    FLAG_KEYS: ClassVar[frozenset[str]] = frozenset(
+        {"ZF", "CF", "SF", "OF", "PF", "TF"}
+    )
+    # Standard x86 EFLAGS order (MSB -> LSB): OF(11), SF(7), ZF(6), PF(2), CF(0).
+    DISPLAY_FLAGS: ClassVar[tuple[tuple[str, str], ...]] = (
+        ("OF", "O"),
+        ("SF", "S"),
+        ("ZF", "Z"),
+        ("PF", "P"),
+        ("CF", "C"),
+    )
+    FLAGS_LABEL_WIDTH: ClassVar[int] = 8  # len(f"{'FLAGS':<7} ")
+    MIN_FLAG_GAP: ClassVar[int] = 1
+    MAX_FLAG_GAP: ClassVar[int] = 2
+
     def on_mount(self) -> None:
         self.update_panels()
         note = self.debugger.source_note
         if note:
             self.query_one(".debug_output", RichLog).write(escape(note))
         self.query_one("#debug_input").focus()
+
+    def on_resize(self) -> None:
+        if self.is_mounted:
+            self.call_after_refresh(self.update_panels)
 
     async def action_quit(self) -> None:
         self.exit()
@@ -121,6 +141,28 @@ class DebugCLI(App[None]):
         lines.append(hide_line)
         return "\n".join(lines)
 
+    @staticmethod
+    def _is_flag_set(value: int | str) -> bool:
+        return (value if isinstance(value, int) else int(value, 0)) == 1
+
+    @classmethod
+    def _format_flags_line(
+        cls, flag_values: dict[str, int | str], panel_width: int
+    ) -> str:
+        count = len(cls.DISPLAY_FLAGS)
+        if panel_width <= 0:
+            gap = cls.MAX_FLAG_GAP
+        else:
+            fit_gap = (panel_width - cls.FLAGS_LABEL_WIDTH - count) // (count - 1)
+            gap = max(cls.MIN_FLAG_GAP, min(cls.MAX_FLAG_GAP, fit_gap))
+
+        sep = " " * gap
+        flags_display = sep.join(
+            label if cls._is_flag_set(flag_values.get(key, 0)) else " "
+            for key, label in cls.DISPLAY_FLAGS
+        )
+        return f"[bold text-muted]{'FLAGS':<7}[/] {flags_display}"
+
     def get_ui_state(self) -> dict[str, Any]:
         return {"registers": self.debugger.read_registers(num_rep=16)}
 
@@ -131,13 +173,31 @@ class DebugCLI(App[None]):
         state = self.get_ui_state()
         regs = state["registers"]
 
-        # EFLAGS is part of the register map, so it is listed like the others
-        reg_text = ""
+        # EFLAGS is part of the register map, so it is listed like the others.
+        # Individual flags are replaced by a single fixed-position FLAGS line
+        # directly below EFLAGS (TF is omitted).
+        flag_values: dict[str, int | str] = {}
+        reg_lines: list[str] = []
+        eflags_index: int | None = None
         for r, val in regs.items():
-            reg_text += f"[bold text-muted]{r.upper():<7}[/] {val}\n"
+            name = r.upper()
+            if name in self.FLAG_KEYS:
+                flag_values[name] = val
+                continue
+            reg_lines.append(f"[bold text-muted]{name:<7}[/] {val}")
+            if name == "EFLAGS":
+                eflags_index = len(reg_lines)
 
         reg_widget = self.query_one(".registers Static", Static)
-        reg_widget.update(reg_text)
+        flags_line = self._format_flags_line(
+            flag_values, reg_widget.content_region.width
+        )
+        if eflags_index is not None:
+            reg_lines.insert(eflags_index, flags_line)
+        else:
+            reg_lines.append(flags_line)
+
+        reg_widget.update("\n".join(reg_lines))
 
     def compose(self) -> ComposeResult:
         with Horizontal():

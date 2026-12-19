@@ -81,6 +81,8 @@ INFO_ALIASES: dict[str, Command] = {
 UNIT_SIZES = {"b": 1, "h": 2, "w": 4, "g": 8}
 FORMATS = {"x", "d", "u"}
 EXAMINE_SPEC = re.compile(r"(\d*)([bhwgxdu]*)")
+# Variable labels in .data/.rodata/.bss (leading '$' is reserved for registers).
+LABEL_PATTERN = re.compile(r"^[A-Za-z_.][\w.$]*$")
 
 # Readable state that is not a general-purpose register: rip lives on the
 # Control_Unit, the single flags come from get_state("registers"), and eflags
@@ -134,7 +136,8 @@ Debugger commands:
   x/NFU ADDRESS                        examine memory:
                                         N=count,
                                         F=x|d|u, U=b|h|w|g
-                                        ADDRESS is a number (0x1000) or a register ($rsp)
+                                        ADDRESS is a number (0x1000), a register ($rsp),
+                                        or a variable label (msg)
 
   radix [2|8|10|16|bin|oct|dec|hex]    show or change the register output base
   help (h)                             show this text
@@ -148,9 +151,10 @@ class ExecutionCommand:
     After construction, only the fields relevant to the command are set:
         - BREAK / DELETE:    `line`
         - INFO_REGISTERS:    `register` (None means "all registers")
-        - EXAMINE:           `count`, `fmt`, `unit`, and the address as either
-                             `address` (a number) or `address_register`
-                             (a register name, resolved when executed)
+        - EXAMINE:           `count`, `fmt`, `unit`, `has_count`, `has_unit`, and
+                             the address as `address` (a number), `address_register`
+                             (a register name), or `address_label` (a variable label
+                             in .data/.rodata/.bss, resolved when executed)
     """
 
     def __init__(self, command: Command, args: list[str]):
@@ -159,9 +163,12 @@ class ExecutionCommand:
         self.register: str | None = None
         self.address: int | None = None
         self.address_register: str | None = None
+        self.address_label: str | None = None
         self.count: int = 1
         self.fmt: str = "x"
         self.unit: int = 8
+        self.has_count: bool = False
+        self.has_unit: bool = False
         self.radix: int | None = None  # RADIX only; None means "show current"
         self._match_command_args(command, args or [])
 
@@ -211,7 +218,7 @@ class ExecutionCommand:
             case Command.EXAMINE:
                 if len(args) != 2:
                     raise InvalidCommandError(
-                        "Usage: x/NFU ADDRESS  (e.g. x/4gx $rsp, x/2dw 0x1000)"
+                        "Usage: x/NFU ADDRESS  (e.g. x/4gx $rsp, x/2dw 0x1000, x msg)"
                     )
                 self._parse_examine_spec(args[0])
                 self._parse_address(args[1])
@@ -257,17 +264,22 @@ class ExecutionCommand:
             )
         if m.group(1):
             self.count = int(m.group(1))
+            self.has_count = True
             if self.count < 1:
                 raise InvalidCommandError("Count must be at least 1.")
         for ch in m.group(2):
             if ch in UNIT_SIZES:
                 self.unit = UNIT_SIZES[ch]
+                self.has_unit = True
             else:
                 self.fmt = ch
 
     def _parse_address(self, token: str):
         if token.startswith("$"):
             self.address_register = self._parse_register(token)
+            return
+        if LABEL_PATTERN.fullmatch(token):
+            self.address_label = token
             return
         try:
             value = int(token, 0)  # accepts 0x1000 and 4096
@@ -279,7 +291,11 @@ class ExecutionCommand:
 
     def __repr__(self) -> str:
         fields = {
-            k: v for k, v in vars(self).items() if k != "command" and v is not None
+            k: v
+            for k, v in vars(self).items()
+            if k != "command"
+            and v is not None
+            and not (k in ("has_count", "has_unit") and self.command != Command.EXAMINE)
         }
         return f"ExecutionCommand({self.command.name}, {fields})"
 
@@ -820,7 +836,8 @@ class Debugger:
         Reuses Control_Unit.get_state("registers"), so values come back with
         the same signed handling and formatting as the other API: a plain int
         for base 10, a prefixed string ("0x2a") for bases 2, 8 and 16. `rip`
-        and `eflags` (the whole flags register) are added to the result since
+        (displayed 1-indexed while `control_unit.rip` stays 0-indexed) and
+        `eflags` (the whole flags register) are added to the result since
         they are not part of the register map. Sub-registers (eax, ax, al, ...)
         can be requested by name.
 
@@ -836,7 +853,7 @@ class Debugger:
         except ValueError as e:
             raise InvalidCommandError(str(e))
         registers = self.control_unit.registers
-        state["rip"] = Control_Unit._format_value(self.control_unit.rip, 8, num_rep)  # type: ignore
+        state["rip"] = Control_Unit._format_value(self.control_unit.rip + 1, 8, num_rep)  # type: ignore
         # read_flags returns the 32-bit flags register as little-endian bytes
         eflags = int.from_bytes(registers.read_flags(), byteorder="little")
         state["eflags"] = Control_Unit._format_value(eflags, 4, num_rep)  # type: ignore
@@ -861,13 +878,54 @@ class Debugger:
         except ValueError:
             raise InvalidCommandError(f"Unknown register: '{register}'.")
 
+    def resolve_label(self, label: str) -> tuple[int, int]:
+        """
+        Look up a variable label in .data, .rodata, or .bss.
+
+        :param label: Exact (case-sensitive) variable label name.
+        :return: (base_address, allocated_size_in_bytes).
+        :raises InvalidCommandError: If the label is missing, not a memory
+            variable, or has no allocated bytes.
+        """
+        for section in (
+            self.control_unit.data_section,
+            self.control_unit.rodata_section,
+            self.control_unit.bss_section,
+        ):
+            if label in section:
+                info = section[label]
+                addresses = info["addresses"]
+                size = info["size"]
+                if not addresses or size <= 0:
+                    raise InvalidCommandError(
+                        f"Variable '{label}' has no allocated memory."
+                    )
+                return addresses[0], size
+        if label in self.control_unit.labels:
+            raise InvalidCommandError(
+                f"'{label}' is a code label, not a memory variable."
+            )
+        if label in self.control_unit.constants:
+            raise InvalidCommandError(
+                f"'{label}' is a constant, not a memory variable."
+            )
+        lowered = label.lower()
+        if lowered in EXTRA_REGISTERS or re.fullmatch(REGISTER_PATTERN, lowered):
+            raise InvalidCommandError(
+                f"Unknown variable label: '{label}'. Did you mean '${label}'?"
+            )
+        raise InvalidCommandError(f"Unknown variable label: '{label}'.")
+
     def resolve_address(self, command: ExecutionCommand) -> int:
-        """Return the absolute address an EXAMINE command points at, reading `$reg` if needed."""
+        """Return the absolute address an EXAMINE command points at (`$reg`, label, or literal)."""
         if command.address_register is not None:
             value = self.read_registers(command.address_register, num_rep=10)
             (raw,) = value.values()
             assert isinstance(raw, int)
             return raw & 0xFFFFFFFFFFFFFFFF  # registers are read signed
+        if command.address_label is not None:
+            address, _ = self.resolve_label(command.address_label)
+            return address
         assert command.address is not None
         return command.address
 
@@ -991,13 +1049,22 @@ class Debugger:
                         registers=registers,
                     )
                 case Command.EXAMINE:
-                    address = self.resolve_address(ec)
-                    memory = self.examine_memory(address, ec.count, ec.unit, ec.fmt)
+                    count, unit = ec.count, ec.unit
+                    if ec.address_label is not None:
+                        address, size = self.resolve_label(ec.address_label)
+                        if not ec.has_count and not ec.has_unit:
+                            if size in (1, 2, 4, 8):
+                                count, unit = 1, size
+                            else:
+                                count, unit = size, 1
+                    else:
+                        address = self.resolve_address(ec)
+                    memory = self.examine_memory(address, count, unit, ec.fmt)
                     return CommandResult(
                         ec.command,
-                        self._format_memory(memory, ec.unit),
+                        self._format_memory(memory, unit),
                         memory=memory,
-                        memory_unit=ec.unit,
+                        memory_unit=unit,
                         memory_fmt=ec.fmt,
                     )
                 case Command.RADIX:
@@ -1135,16 +1202,19 @@ class Debugger:
         :raises InvalidCommandError: If the input is ambiguous, unknown, or
             has invalid arguments.
         """
-        tokens = line.lower().split()
-        if not tokens:
+        raw_tokens = line.split()
+        if not raw_tokens:
             raise InvalidCommandError(
                 "Empty command. Type 'help' for a list of commands."
             )
-        head, rest = tokens[0], tokens[1:]
+        head, raw_rest = raw_tokens[0].lower(), raw_tokens[1:]
 
         # x/NFU ADDRESS: the format spec rides on the command word itself.
+        # Preserve original casing in raw_rest because variable labels are case-sensitive.
         if head == "x" or head.startswith("x/"):
-            return ExecutionCommand(Command.EXAMINE, [head[2:]] + rest)
+            return ExecutionCommand(Command.EXAMINE, [head[2:]] + raw_rest)
+
+        rest = [t.lower() for t in raw_rest]
 
         names: dict[str, Command | str] = {
             c.value.split()[0]: c for c in Command if not c.value.startswith("info")

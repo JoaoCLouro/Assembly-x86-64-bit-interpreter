@@ -136,7 +136,17 @@ class FakeControlUnit:
     """Stand-in for Control_Unit: rip, finished, _step, get_state, memory."""
 
     def __init__(
-        self, registers=None, memory=None, rip=0, program_length=10, on_rip=None
+        self,
+        registers=None,
+        memory=None,
+        rip=0,
+        program_length=10,
+        on_rip=None,
+        data_section=None,
+        rodata_section=None,
+        bss_section=None,
+        labels=None,
+        constants=None,
     ):
         self.registers = registers or FakeRegisters()
         self.memory = memory or FakeMemory()
@@ -146,6 +156,11 @@ class FakeControlUnit:
         self.steps = 0
         # Like the real Control_Unit, each line is a list of tokens
         self.text_section = [["instr", str(i)] for i in range(program_length)]
+        self.data_section = data_section or {}
+        self.rodata_section = rodata_section or {}
+        self.bss_section = bss_section or {}
+        self.labels = labels or {}
+        self.constants = constants or {}
         # rip -> callable run when that line is stepped (to raise, print, ...)
         self.on_rip = on_rip or {}
 
@@ -371,8 +386,13 @@ class TestExecutionCommandDefaults:
         cmd = ExecutionCommand(Command.RUN, [])
         assert cmd.command is Command.RUN
         assert cmd.line is None and cmd.register is None
-        assert cmd.address is None and cmd.address_register is None
+        assert (
+            cmd.address is None
+            and cmd.address_register is None
+            and cmd.address_label is None
+        )
         assert (cmd.count, cmd.fmt, cmd.unit) == (1, "x", 8)
+        assert cmd.has_count is False and cmd.has_unit is False
         assert cmd.radix is None
 
     def test_none_args_are_treated_as_empty(self):
@@ -537,10 +557,16 @@ class TestExamineArguments:
         cmd = ExecutionCommand(Command.EXAMINE, ["", token])
         assert cmd.address_register == name and cmd.address is None
 
-    @pytest.mark.parametrize("token", ["abc", "0x", "", "1.5", "rsp"])
+    @pytest.mark.parametrize("token", ["0x", "", "1.5"])
     def test_invalid_addresses(self, token):
         with pytest.raises(InvalidCommandError, match="Invalid address"):
             ExecutionCommand(Command.EXAMINE, ["", token])
+
+    @pytest.mark.parametrize("token", ["abc", "rsp", "Msg", ".L0", "var_1$"])
+    def test_label_addresses_parse_as_labels(self, token):
+        cmd = ExecutionCommand(Command.EXAMINE, ["", token])
+        assert cmd.address_label == token
+        assert cmd.address is None and cmd.address_register is None
 
     def test_negative_address(self):
         with pytest.raises(InvalidCommandError, match="negative"):
@@ -554,6 +580,89 @@ class TestExamineArguments:
     def test_wrong_argument_count(self, args):
         with pytest.raises(InvalidCommandError, match="Usage: x/NFU"):
             ExecutionCommand(Command.EXAMINE, args)
+
+
+class TestExamineLabels:
+    @pytest.fixture
+    def label_debugger(self):
+        mem = FakeMemory(
+            {
+                0x600000: bytes([0x78, 0x56, 0x34, 0x12]),
+                0x600004: b"Hi!",
+                0x500000: bytes([0x2A]),
+                0x700000: bytes([0x00, 0x00]),
+            }
+        )
+        cu = FakeControlUnit(
+            memory=mem,
+            data_section={
+                "Num": {
+                    "size": 4,
+                    "addresses": [0x600000, 0x600001, 0x600002, 0x600003],
+                },
+                "msg": {"size": 3, "addresses": [0x600004, 0x600005, 0x600006]},
+                "empty": {"size": 0, "addresses": []},
+            },
+            rodata_section={"ro_byte": {"size": 1, "addresses": [0x500000]}},
+            bss_section={"buf": {"size": 2, "addresses": [0x700000, 0x700001]}},
+            labels={"_start": 0},
+            constants={"MAX": 10},
+        )
+        return Debugger(cu)
+
+    def test_unknown_and_register_shaped_labels_fail_at_execution(self, debugger):
+        unknown = debugger.submit("x abc")
+        assert unknown.ok is False and "Unknown variable label: 'abc'." in unknown.text
+
+        reg = debugger.submit("x rsp")
+        assert reg.ok is False and "Did you mean '$rsp'?" in reg.text
+
+    def test_parse_preserves_label_case(self):
+        assert parse("x Num").address_label == "Num"
+        assert parse("x num").address_label == "num"
+
+    def test_section_lookup_and_default_sizing(self, label_debugger):
+        # Standard size (4 bytes) -> 1 word
+        r_data = label_debugger.submit("x Num")
+        assert r_data.ok and r_data.memory == {0x600000: "0x12345678"}
+        assert r_data.memory_unit == 4
+
+        # Non-standard size (3 bytes) -> 3 single bytes
+        r_msg = label_debugger.submit("x msg")
+        assert r_msg.ok and list(r_msg.memory.values()) == ["0x48", "0x69", "0x21"]
+        assert r_msg.memory_unit == 1
+
+        # .rodata (1 byte) and .bss (2 bytes)
+        assert label_debugger.submit("x ro_byte").memory == {0x500000: "0x2a"}
+        assert label_debugger.submit("x buf").memory == {0x700000: "0x0"}
+
+    def test_explicit_count_or_unit_overrides_auto_sizing(self, label_debugger):
+        r_unit = label_debugger.submit("x/bx Num")
+        assert (
+            r_unit.ok
+            and r_unit.memory == {0x600000: "0x78"}
+            and r_unit.memory_unit == 1
+        )
+
+        r_fmt_only = label_debugger.submit("x/d Num")
+        assert r_fmt_only.ok and r_fmt_only.memory == {0x600000: 0x12345678}
+        assert r_fmt_only.memory_unit == 4
+
+    def test_case_sensitivity_and_non_variable_errors(self, label_debugger):
+        wrong_case = label_debugger.submit("x num")
+        assert (
+            wrong_case.ok is False
+            and "Unknown variable label: 'num'." in wrong_case.text
+        )
+
+        code_lbl = label_debugger.submit("x _start")
+        assert code_lbl.ok is False and "code label" in code_lbl.text
+
+        const = label_debugger.submit("x MAX")
+        assert const.ok is False and "constant" in const.text
+
+        empty = label_debugger.submit("x empty")
+        assert empty.ok is False and "no allocated memory" in empty.text
 
 
 class TestExamineFromRawInput:
@@ -715,9 +824,11 @@ class TestReadRegisters:
 
     def test_rip_reflects_the_control_unit(self, debugger, cu):
         cu.rip = 7
-        assert debugger.read_registers("rip") == {"rip": 7}
+        assert debugger.read_registers("rip") == {"rip": 8}
+        assert cu.rip == 7
         cu.rip = 9
-        assert debugger.read_registers("rip") == {"rip": 9}
+        assert debugger.read_registers("rip") == {"rip": 10}
+        assert cu.rip == 9
 
     def test_eflags_decoded_from_read_flags_bytes(self, cu):
         cu.registers = FakeRegisters(eflags=0x246)
@@ -763,8 +874,8 @@ class TestReadRegisters:
 
     def test_rip_follows_the_representation(self, debugger, cu):
         cu.rip = 255
-        assert debugger.read_registers("rip", 16) == {"rip": "0xff"}
-        assert debugger.read_registers("rip", 2) == {"rip": "0b11111111"}
+        assert debugger.read_registers("rip", 16) == {"rip": "0x100"}
+        assert debugger.read_registers("rip", 2) == {"rip": "0b100000000"}
 
     @pytest.mark.parametrize(
         "name, rax, expected",
@@ -1044,7 +1155,8 @@ class TestEndToEnd:
         cmd = parse("break 4")
         debugger.add_breakpoint(cmd.line)
         debugger.continue_execution()
-        assert debugger.read_registers("rip") == {"rip": 3}
+        assert cu.rip == 3
+        assert debugger.read_registers("rip") == {"rip": 4}
 
     def test_break_delete_list_cycle(self, debugger):
         for line in ("break 3", "break 8", "delete 3"):
@@ -1787,7 +1899,7 @@ class TestRepl:
             "Breakpoint set at line 5.",
             "Breakpoint hit at line 5.",
             "5: instr 4",
-            "rip     4",
+            "rip     5",
             "Exiting debugger.",
         ]
 

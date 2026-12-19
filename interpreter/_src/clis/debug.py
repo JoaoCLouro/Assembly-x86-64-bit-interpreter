@@ -6,7 +6,7 @@ from textual.binding import BindingType
 from textual.containers import Horizontal, Vertical
 from textual.widgets import Input, RichLog, Static
 
-from interpreter._src.parsing.debugger import Debugger, StopReason
+from interpreter._src.parsing.debugger import Command, Debugger, StopReason
 
 
 class DebugCLI(App[None]):
@@ -62,12 +62,25 @@ class DebugCLI(App[None]):
         self.history_index = -1
         event.input.value = ""
 
-        result = self.debugger.submit(user_input)
-
         output_log = self.query_one(".debug_output", RichLog)
         # Escaped because source lines and program output can contain "[...]"
         # (e.g. "mov rax, [rbx]"), which the log would read as markup.
         output_log.write(f"[bold cyan]>>> {escape(user_input)}[/bold cyan]")
+
+        tokens = user_input.lower().split()
+        if tokens[:2] == ["no", "help"] or tokens[0] in ("nohelp", "nh"):
+            extra = tokens[2:] if tokens[:2] == ["no", "help"] else tokens[1:]
+            if extra:
+                output_log.write("'no help' takes no arguments.")
+            else:
+                self._set_help_visible(False, output_log)
+            return
+
+        result = self.debugger.submit(user_input)
+
+        if result.command is Command.HELP and result.ok:
+            self._set_help_visible(True, output_log)
+            return
 
         for line in result.lines:
             output_log.write(escape(line))
@@ -88,6 +101,25 @@ class DebugCLI(App[None]):
             output_log.write(
                 f"\n[bold red]Execution stopped: {result.stop.reason.value}[/bold red]"
             )
+
+    def _set_help_visible(self, visible: bool, output_log: RichLog) -> None:
+        help_panel = self.query_one(".help_wrapper", Vertical)
+        if help_panel.display == visible:
+            state = "shown" if visible else "hidden"
+            output_log.write(f"Help panel is already {state}.")
+            return
+        help_panel.display = visible
+        output_log.write("Help panel shown." if visible else "Help panel hidden.")
+
+    def _cli_help_text(self) -> str:
+        lines = self.debugger.help_text().splitlines()
+        hide_line = "  no help (nh)                         hide this panel"
+        for i, line in enumerate(lines):
+            if line.lstrip().startswith("help (h)"):
+                lines.insert(i + 1, hide_line)
+                return "\n".join(lines)
+        lines.append(hide_line)
+        return "\n".join(lines)
 
     def get_ui_state(self) -> dict[str, Any]:
         return {"registers": self.debugger.read_registers(num_rep=16)}
@@ -120,7 +152,7 @@ class DebugCLI(App[None]):
                 help_panel.border_title = "  Commands "
                 with help_panel:
                     yield Static(
-                        self.debugger.help_text(), classes="help_text", markup=False
+                        self._cli_help_text(), classes="help_text", markup=False
                     )
 
                 # Output Log

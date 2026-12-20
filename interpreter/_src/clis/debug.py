@@ -4,11 +4,16 @@ from typing import Any, ClassVar
 from rich.markup import escape
 from rich.text import Text
 from textual.app import App, ComposeResult
-from textual.binding import BindingType
+from textual.binding import Binding, BindingType
 from textual.containers import Horizontal, Vertical
 from textual.widgets import Input, RichLog, Static
 
-from interpreter._src.parsing.debugger import Command, Debugger, StopReason
+from interpreter._src.parsing.debugger import (
+    Command,
+    Debugger,
+    InvalidCommandError,
+    StopReason,
+)
 from interpreter._src.parsing.patter_matching_helpers import (
     INSTRUCTIONS,
     MASKS_DIRECTIVES,
@@ -41,6 +46,9 @@ class DebugCLI(App[None]):
     BINDINGS: ClassVar[list[BindingType]] = [
         ("q", "quit", "Quit"),
         ("ctrl+t", "toggle_dark", "Toggle Light/Dark"),
+        ("escape", "unfocus_prompt", "Unfocus Prompt"),
+        ("i", "focus_prompt", "Focus Prompt"),
+        Binding("enter", "focus_prompt", "Focus Prompt", show=False),
         ("up", "history_up", "Previous Command"),
         ("down", "history_down", "Next Command"),
     ]
@@ -60,6 +68,7 @@ class DebugCLI(App[None]):
     FLAGS_LABEL_WIDTH: ClassVar[int] = 8  # len(f"{'FLAGS':<7} ")
     MIN_FLAG_GAP: ClassVar[int] = 1
     MAX_FLAG_GAP: ClassVar[int] = 2
+    STACK_SLOTS: ClassVar[int] = 16
 
     # Syntax token groups derived from the interpreter's own tables.
     INSTRUCTION_NAMES: ClassVar[frozenset[str]] = frozenset(
@@ -218,24 +227,32 @@ class DebugCLI(App[None]):
     async def action_quit(self) -> None:
         self.exit()
 
+    def action_unfocus_prompt(self) -> None:
+        self.set_focus(None)
+
+    def action_focus_prompt(self) -> None:
+        prompt = self.query_one("#debug_input", Input)
+        if self.focused is not prompt:
+            prompt.focus()
+
     def action_history_up(self) -> None:
-        if not self.command_history:
+        prompt = self.query_one("#debug_input", Input)
+        if self.focused is not prompt or not self.command_history:
             return
         if self.history_index < len(self.command_history) - 1:
             self.history_index += 1
-            cmd = self.command_history[-(self.history_index + 1)]
-            self.query_one("#debug_input", Input).value = cmd
+            prompt.value = self.command_history[-(self.history_index + 1)]
 
     def action_history_down(self) -> None:
-        if not self.command_history:
+        prompt = self.query_one("#debug_input", Input)
+        if self.focused is not prompt:
             return
         if self.history_index > 0:
             self.history_index -= 1
-            cmd = self.command_history[-(self.history_index + 1)]
-            self.query_one("#debug_input", Input).value = cmd
+            prompt.value = self.command_history[-(self.history_index + 1)]
         elif self.history_index == 0:
             self.history_index = -1
-            self.query_one("#debug_input", Input).value = ""
+            prompt.value = ""
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         user_input = event.value.strip()
@@ -259,6 +276,29 @@ class DebugCLI(App[None]):
                 self._write_terminal("error", msg, terminal_log)
             else:
                 self._set_help_visible(False, output_log)
+            return
+
+        if tokens[:2] == ["no", "stack"] or tokens[0] in ("nostack", "nst"):
+            extra = tokens[2:] if tokens[:2] == ["no", "stack"] else tokens[1:]
+            if extra:
+                msg = "'no stack' takes no arguments."
+                self._write_log("plain", msg, output_log)
+                self._write_terminal("error", msg, terminal_log)
+            else:
+                self._set_stack_visible(False, output_log)
+            return
+
+        if tokens[0] in ("stack", "st"):
+            if len(tokens) == 1:
+                self._set_stack_visible(None, output_log)
+            elif len(tokens) == 2 and tokens[1] in ("show", "on"):
+                self._set_stack_visible(True, output_log)
+            elif len(tokens) == 2 and tokens[1] in ("hide", "off"):
+                self._set_stack_visible(False, output_log)
+            else:
+                msg = "Usage: stack [show|hide]"
+                self._write_log("plain", msg, output_log)
+                self._write_terminal("error", msg, terminal_log)
             return
 
         if tokens[0] in ("light", "dark"):
@@ -364,10 +404,98 @@ class DebugCLI(App[None]):
             output_log,
         )
 
+    def _set_stack_visible(self, visible: bool | None, output_log: RichLog) -> None:
+        stack_panel = self.query_one(".stack_wrapper", Vertical)
+        target = (not stack_panel.display) if visible is None else visible
+        if stack_panel.display == target:
+            state = "shown" if target else "hidden"
+            self._write_log("plain", f"Stack panel is already {state}.", output_log)
+            return
+        stack_panel.display = target
+        if target:
+            self._update_stack_panel()
+        self._write_log(
+            "plain",
+            "Stack panel shown." if target else "Stack panel hidden.",
+            output_log,
+        )
+
+    @staticmethod
+    def _parse_reg_int(value: int | str | None) -> int | None:
+        if value is None:
+            return None
+        if isinstance(value, int):
+            return value
+        try:
+            return int(value, 0)
+        except ValueError:
+            return None
+
+    def _read_stack_entries(self, rsp: int) -> list[tuple[int, int]]:
+        if rsp < 0:
+            return []
+        entries: list[tuple[int, int]] = []
+        for i in range(self.STACK_SLOTS):
+            addr = rsp + i * 8
+            try:
+                raw = self.debugger.examine_memory(addr, 1, 8, "u")[addr]
+            except InvalidCommandError:
+                break
+            val = raw if isinstance(raw, int) else int(raw, 0)
+            entries.append((addr, val))
+        return entries
+
+    def _update_stack_panel(self, regs: dict[str, int | str] | None = None) -> None:
+        stack_panel = self.query_one(".stack_wrapper", Vertical)
+        if not stack_panel.display:
+            return
+
+        if regs is None:
+            regs = self.debugger.read_registers(num_rep=16)
+
+        raw_rsp = regs.get("rsp") if "rsp" in regs else regs.get("RSP")
+        raw_rbp = regs.get("rbp") if "rbp" in regs else regs.get("RBP")
+        rsp = self._parse_reg_int(raw_rsp)
+        rbp = self._parse_reg_int(raw_rbp)
+
+        stack_widget = self.query_one(".stack_wrapper Static", Static)
+        label_style = self._label_style
+        if rsp is None:
+            stack_widget.update(Text("(RSP unavailable)", style=label_style))
+            return
+
+        entries = self._read_stack_entries(rsp)
+        if not entries:
+            stack_widget.update(
+                Text(f"(empty or unmapped at 0x{rsp:x})", style=label_style)
+            )
+            return
+
+        addr_width = max(len(f"0x{addr:x}") for addr, _ in entries)
+        arrow_style = self._arrow_style
+        instruction_style = self._instruction_style
+        stack_text = Text(no_wrap=True)
+        for i, (addr, val) in enumerate(entries):
+            if i:
+                stack_text.append("\n")
+            if addr == rsp and addr == rbp:
+                stack_text.append("S/B ", style=arrow_style)
+            elif addr == rsp:
+                stack_text.append("RSP ", style=arrow_style)
+            elif addr == rbp:
+                stack_text.append("RBP ", style=instruction_style)
+            else:
+                stack_text.append("    ")
+            stack_text.append(f"{f'0x{addr:x}':>{addr_width}}:", style=label_style)
+            stack_text.append(f" 0x{val:016x}")
+        stack_widget.update(stack_text)
+
     def _cli_help_text(self) -> str:
         lines = self.debugger.help_text().splitlines()
         extra_lines = [
             "  no help (nh)                         hide this panel",
+            "  stack (st) [show|hide]               toggle/show/hide stack panel",
+            "  no stack (nst)                       hide stack panel",
             "  theme [light|dark]                   toggle light/dark mode",
         ]
         for i, line in enumerate(lines):
@@ -551,6 +679,7 @@ class DebugCLI(App[None]):
                 reg_text.append("\n")
             reg_text.append_text(row)
         reg_widget.update(reg_text)
+        self._update_stack_panel(regs)
 
     def compose(self) -> ComposeResult:
         with Horizontal():
@@ -568,11 +697,20 @@ class DebugCLI(App[None]):
                         self._cli_help_text(), classes="help_text", markup=False
                     )
 
-                # Output Log
-                output_panel = Vertical(classes="debug_wrapper")
-                output_panel.border_title = " Output Log "
-                with output_panel:
-                    yield RichLog(highlight=True, markup=True, classes="debug_output")
+                # Output Log + toggleable Stack panel
+                with Horizontal(classes="middle_row"):
+                    output_panel = Vertical(classes="debug_wrapper")
+                    output_panel.border_title = " Output Log "
+                    with output_panel:
+                        yield RichLog(
+                            highlight=True, markup=True, classes="debug_output"
+                        )
+
+                    stack_panel = Vertical(classes="stack_wrapper")
+                    stack_panel.border_title = " Stack "
+                    stack_panel.display = False
+                    with stack_panel:
+                        yield Static(markup=False)
 
                 cmd_input = Input(placeholder=">>> ", id="debug_input")
                 cmd_input.border_title = " Command Prompt "

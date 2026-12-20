@@ -1,20 +1,36 @@
 # Debugger
 
-A GDB-style debugger for the x86-64 interpreter. It wraps a `Control_Unit` and lets you pause execution, step through instructions, set breakpoints, and inspect registers and memory using commands modelled on [GDB](https://sourceware.org/gdb/documentation/).
+A GDB-style debugger for the x86-64 interpreter. It wraps a `Control_Unit` and lets you pause execution, step through instructions, set breakpoints, and inspect registers, the stack, and memory using commands modelled on [GDB](https://sourceware.org/gdb/documentation/).
 
-It is built in layers so any front end can sit on top of it. A plain-terminal prompt (`repl()`) is included. A richer front end, such as a Textual app, can use the same parsing, execution and data methods without touching the terminal.
+It is built in layers so any front end can sit on top of it:
 
-- [Starting the debugger](#starting-the-debugger)
-- [Sample session](#sample-session)
-- [How commands are matched](#how-commands-are-matched)
-- [Command reference](#command-reference)
-- [What the debugger prints](#what-the-debugger-prints)
-- [Examples](#examples)
-- [Differences from GDB](#differences-from-gdb)
-- [Notes and limitations](#notes-and-limitations)
-- [Using it from code](#using-it-from-code)
-- [Testing](#testing)
-- [Where to learn more](#where-to-learn-more)
+* A **plain-terminal prompt** (`repl()`) is included in the core debugger.
+
+* A **Textual TUI front end** (`DebugCLI` in `debug.py`) sits on top of the same parsing, execution, and data methods, adding syntax highlighting, a split output terminal, a toggleable stack viewer, a compact flags bar, and light/dark themes.
+
+* [Starting the debugger](#starting-the-debugger)
+
+* [Sample session](#sample-session)
+
+* [How commands are matched](#how-commands-are-matched)
+
+* [Command reference](#command-reference)
+
+* [Textual TUI (`DebugCLI`)](#textual-tui-debugcli)
+
+* [What the debugger prints](#what-the-debugger-prints)
+
+* [Examples](#examples)
+
+* [Differences from GDB](#differences-from-gdb)
+
+* [Notes and limitations](#notes-and-limitations)
+
+* [Using it from code](#using-it-from-code)
+
+* [Testing](#testing)
+
+* [Where to learn more](#where-to-learn-more)
 
 ## Starting the debugger
 
@@ -27,6 +43,12 @@ Debugger(control_unit).repl()
 ```
 
 `repl()` shows the line about to run, then reads commands at the `(debugger)` prompt until you quit. When you quit, `repl()` **returns** instead of exiting the process, so the caller decides what happens next.
+
+To launch the Textual TUI from the command line, pass `-d` when running the interpreter (use `--` to separate interpreter options from program arguments):
+
+```bash
+uv run interpreter program.asm -d -- arg1 arg2
+```
 
 ## Sample session
 
@@ -51,6 +73,8 @@ eflags  0x246
 0x1000:   0x12345678   0xffffffff
 (debugger) x/2dw $rsp
 0x1000:   305419896    -1
+(debugger) x/4bx msg
+0x600000: 0x68 0x69 0x0a 0x00
 (debugger) continue
 hello from the program
 Program finished.
@@ -82,8 +106,10 @@ Bad input never ends the session. You get an error message and the prompt comes 
 
 ## Command reference
 
+### Core debugger commands
+
 | Command | Aliases | What it does |
-|---|---|---|
+| --- | --- | --- |
 | `run` | `r` | Run until a breakpoint or the end of the program |
 | `step instruction` | `s`, `si`, `stepi`, `step` | Execute exactly one instruction |
 | `continue` | `c` | Resume until the next breakpoint or the end |
@@ -92,23 +118,35 @@ Bad input never ends the session. You get an error message and the prompt comes 
 | `info breakpoints` | `i b`, `info b` | List all breakpoints |
 | `info registers [REG]` | `i r`, `info reg` | Show all registers, or just one |
 | `x/NFU ADDRESS` | `x` | Examine memory |
-| `radix [BASE]` | | Show or change the numerical representation |
+| `radix [BASE]` |  | Show or change the numerical representation |
 | `help` | `h` | List commands |
 | `quit` | `q`, `exit` | Leave the debugger |
 
 `run` and `continue` do the same thing. Neither restarts the program.
 
+### Textual TUI commands
+
+These commands are handled directly by `DebugCLI` (`debug.py`):
+
+| Command | Aliases | What it does |
+| --- | --- | --- |
+| `help` | `h` | Show the Commands help panel |
+| `no help` | `nohelp`, `nh` | Hide the Commands help panel |
+| `stack [show\|hide]` | `st`, `st on`, `st off` | Toggle, show, or hide the Stack panel |
+| `no stack` | `nostack`, `nst` | Hide the Stack panel |
+| `theme [light\|dark]` | `light`, `dark` | Toggle or switch between dark and light mode |
+
 ### Running
 
-- **`step instruction`** executes one instruction and shows the next line.
-- **`run` / `continue`** execute until a breakpoint is reached or the program ends. The first instruction always runs before breakpoints are checked, so continuing while stopped on a breakpoint moves past it. The same applies to `run` from the starting line: a breakpoint on that line does not stop it.
-- After the program has ended, `continue` says `The program is not being run.` and `step` says `Program has finished.` Neither executes anything.
+* **`step instruction`** executes one instruction and shows the next line.
+* **`run` / `continue`** execute until a breakpoint is reached or the program ends. The first instruction always runs before breakpoints are checked, so continuing while stopped on a breakpoint moves past it. The same applies to `run` from the starting line: a breakpoint on that line does not stop it.
+* After the program has ended, `continue` says `The program is not being run.` and `step` says `Program has finished.` Neither executes anything.
 
 ### Breakpoints
 
-- `break LINE` and `delete LINE` take a positive line number, counted from 1.
-- Setting a breakpoint that already exists, or deleting one that doesn't, is reported and changes nothing.
-- `info breakpoints` lists the lines currently set, in numeric order.
+* `break LINE` and `delete LINE` take a positive line number, counted from 1.
+* Setting a breakpoint that already exists, or deleting one that doesn't, is reported and changes nothing.
+* `info breakpoints` lists the lines currently set, in numeric order.
 
 ### Registers
 
@@ -116,11 +154,11 @@ Bad input never ends the session. You get an error message and the prompt comes 
 
 You can request:
 
-- **64-bit general-purpose registers:** `rax`, `rbx`, `rcx`, `rdx`, `rsi`, `rdi`, `rbp`, `rsp`, `r8` to `r15`
-- **Sub-registers:** `eax`, `ax`, `al`, `ah`, `si`, `sil`, `r8d`, and so on, shown at their real width
-- **`rip`:** the instruction pointer (see [Notes](#notes-and-limitations))
-- **`eflags`:** the whole flags register, read directly from the register file
-- **Individual flags:** `zf`, `cf`, `sf`, `of`, `pf`, `tf`
+* **64-bit general-purpose registers:** `rax`, `rbx`, `rcx`, `rdx`, `rsi`, `rdi`, `rbp`, `rsp`, `r8` to `r15`
+* **Sub-registers:** `eax`, `ax`, `al`, `ah`, `si`, `sil`, `r8d`, and so on, shown at their real width
+* **`rip`:** the instruction pointer (displayed 1-based to match line numbers; see [Notes](#notes-and-limitations))
+* **`eflags`:** the whole flags register, read directly from the register file
+* **Individual flags:** `zf`, `cf`, `sf`, `of`, `pf`, `tf`
 
 ### Examining memory
 
@@ -131,12 +169,18 @@ x/NFU ADDRESS
 `N`, `F` and `U` are all optional. The count comes first, then the format and unit letters in any order.
 
 | Part | Meaning | Values | Default |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | `N` | How many units to show | any positive number | `1` |
 | `F` | Format | `x` hex, `d` signed decimal, `u` unsigned decimal | `x` |
 | `U` | Unit size | `b` 1 byte, `h` 2 bytes, `w` 4 bytes, `g` 8 bytes | `g` |
 
-`ADDRESS` is either a number (`0x4010a0` or `4198560`) or a register written **with** a `$` (`$rsp`). Memory is read little-endian.
+`ADDRESS` can be:
+
+* A literal number (`0x4010a0` or `4198560`)
+* A register written **with** a `$` (`$rsp`)
+* A **label/variable name** defined in the program (e.g. `msg`, `exit_code`)
+
+Memory is read little-endian.
 
 ### Numerical representation
 
@@ -150,10 +194,43 @@ Accepted values are `2`, `8`, `10`, `16`, or `bin`, `oct`, `dec`, `hex`. The def
 
 The radix applies to **register output**. `x/` has its own format letters and is not affected by it.
 
+## Textual TUI (`DebugCLI`)
+
+The Textual interface (`interpreter/_src/clis/debug.py` and `debug.tcss`) organizes the session into three columns:
+
+1. **Left — Program Source:**
+   * Displays a flush-left cyan `->` arrow on the current line and a `b` marker on breakpoints.
+   * Line numbers are right-aligned so the last digit and `:` stay aligned across 1-, 2-, and 3-digit lines.
+   * Syntax highlighting distinguishes **instructions** (green in dark mode, purple in light mode) and **keywords/directives** (red in both modes) while skipping comments and quoted strings.
+2. **Center — Commands, Output Log / Stack, and Command Prompt:**
+   * **Commands panel:** Toggleable with `help` (`h`) and `no help` (`nh`).
+   * **Output Log & Stack panel:** Side-by-side in the middle row. The `Stack` panel starts hidden so `Output Log` spans the full center width; toggle it with `stack` (`st`) or hide it with `no stack` (`nst`). When visible, it shows up to 16 8-byte slots starting at `RSP`, marking `RSP`, `RBP`, or `S/B` (when equal).
+   * **Command Prompt:** Accepts all debugger and TUI commands with command history navigation (`Up` / `Down`).
+3. **Right — Registers & Output Terminal:**
+   * **Registers panel:** Shows general-purpose registers, `RIP` (1-based), `EFLAGS`, and a single compact `FLAGS` line directly below `EFLAGS`.
+     * Flags appear in x86 bit order (`MSB → LSB`): `O` (OF, bit 11), `S` (SF, bit 7), `Z` (ZF, bit 6), `P` (PF, bit 2), `C` (CF, bit 0). `TF` is omitted.
+     * Only **set** (`1`) flags display their letter; unset (`0`) flags render as spaces so positions stay fixed.
+     * Spacing adapts automatically on resize (2 spaces normally, dropping to 1 space on narrow panes).
+   * **Output Terminal:** Splits the remaining height below `Registers` to display program `stdout` / `stderr` (`syscall` write output), rejected command errors, and execution stop messages (errors in red, clean exits in muted text).
+
+### Keyboard shortcuts
+
+| Key | Action |
+| --- | --- |
+| `Esc` | Unfocus the Command Prompt |
+| `i` or `Enter` | Refocus the Command Prompt (when unfocused) |
+| `Ctrl+T` | Toggle light/dark mode |
+| `Up` / `Down` | Cycle command history (when prompt is focused) |
+| `q` | Quit (when prompt is unfocused) |
+
+### Light and dark mode
+
+Toggle themes with `Ctrl+T` or the `theme [light|dark]` command. Existing `Output Log` and `Output Terminal` entries re-render automatically when switching themes. UI and syntax colors use exact RGB inverses (`color ^ 0xFFFFFF`) in light mode, except cyan (`->`, `>>>`) and red (keywords, errors), which are darkened to keep their hues and remain readable.
+
 ## What the debugger prints
 
 | Situation | Output |
-|---|---|
+| --- | --- |
 | Stopped after a step | `5: push rax` (the next line, as `N: instruction`) |
 | Stopped at a breakpoint | `Breakpoint hit at line 4.` then the line |
 | Program ended normally | `Program finished.` |
@@ -193,13 +270,14 @@ See registers in hexadecimal, then go back:
 (debugger) radix dec
 ```
 
-Look at the top of the stack:
+Look at the top of the stack or a label:
 
 ```
 (debugger) x/4gx $rsp         4 eight-byte values, in hex
 (debugger) x/8bx $rsp         8 single bytes, in hex
 (debugger) x/2dw $rsp         2 four-byte values, signed decimal
 (debugger) x/gx 0x7ffe0000    one eight-byte value at a fixed address
+(debugger) x/4bx msg          4 bytes at the address of label `msg`
 ```
 
 Manage breakpoints:
@@ -221,31 +299,40 @@ Partial commands:
 (debugger) ra hex             radix hex
 ```
 
+TUI layout and theme commands:
+
+```
+>>> nh                        hide Commands panel
+>>> h                         show Commands panel
+>>> st                        toggle Stack panel
+>>> nst                       hide Stack panel
+>>> theme light               switch to light mode
+```
+
 ## Differences from GDB
 
 | GDB | This debugger |
-|---|---|
+| --- | --- |
 | `stepi` / `si` | `step instruction`, with `stepi`, `si` and `s` as aliases |
 | `set output-radix 16` | `radix 16` |
 | `run` restarts the program | `run` behaves like `continue` |
 | An empty line repeats the last command | Empty lines are ignored |
-| `info registers` shows `rip` as an address | `rip` is an instruction index |
-| `info registers eflags` decodes flags, like `[ ZF PF ]` | `eflags` is shown as a number, in the current radix |
+| `info registers` shows `rip` as an address | `rip` is an instruction index (1-based for display) |
+| `info registers eflags` decodes flags, like `[ ZF PF ]` | `eflags` is shown as a number; the TUI adds a compact `FLAGS` line (`O S Z P C`) below it |
 | `x/s`, `x/i`, `x/c`, `x/o`, `x/t` | Only formats `x`, `d`, `u` |
 | Unit letters `b h w g` | Same |
 | Breakpoints by function, symbol or `*address` | Breakpoints by line number only |
-| `x/4dw my_array` (symbols as addresses) | Addresses must be numbers or `$register` |
 
 ## Notes and limitations
 
-- **`rip` is an instruction index, not a memory address.** Breakpoints are compared against it, so `break N` stops at line `N` of the program. Label lines count as lines, so the first line shown can be the `_start:` label. Stepping past it is a no-op.
-- **Registers in addresses are read as numbers.** `x/4gx $rsp` works in any radix, because the address lookup always uses base 10 internally.
-- **Radix only affects registers.** Use `x/` format letters to choose how memory is shown.
-- **Unreadable memory is reported, not fatal.** Only `MemoryError` from the memory model is turned into a "Cannot access memory" message. Any other exception from it is a bug and propagates.
-- **Program output is captured, not printed.** Anything the emulated program writes through Python's `sys.stdout` while it runs is collected and returned (`take_output()` / `CommandResult.output`). Output written by other means, such as `os.write`, and anything the program reads from stdin, bypass this.
-- **`sys.exit` inside the interpreter is caught.** The control unit exits the process on some errors, such as a bad instruction or a missing exit. The debugger reports these as a stop (`Program exited with code N`) and carries on.
-- **`quit` does not exit the process.** It ends `repl()` or sets `CommandResult.quit`. The caller decides what happens next.
-- **Errors never end the session.** Only `quit` and Ctrl-D do. Ctrl-C at the prompt prints a reminder instead of quitting.
+* **`rip` is an instruction index, not a memory address.** Internally it is 0-based; the debugger displays it **1-based** so it matches program line numbers. Breakpoints are compared against it, so `break N` stops at line `N` of the program. Label lines count as lines, so the first line shown can be the `_start:` label. Stepping past it is a no-op.
+* **Registers in addresses are read as numbers.** `x/4gx $rsp` works in any radix, because the address lookup always uses base 10 internally.
+* **Radix only affects registers.** Use `x/` format letters to choose how memory is shown.
+* **Unreadable memory is reported, not fatal.** Only `MemoryError` from the memory model is turned into a "Cannot access memory" message. Any other exception from it is a bug and propagates.
+* **Program output is captured via `Syscall.on_write`.** During `step()` and `run_chunk()`, the debugger attaches an optional `on_write` callback to `Control_Unit.syscall` (and wraps `sys.stdout`) to capture `fd 1` (`stdout`) and `fd 2` (`stderr`) cross-platform without altering normal execution or OS file descriptors. Real file descriptors (`fd >= 3` from `open()`) continue to call the compiled C library directly.
+* **`sys.exit` inside the interpreter is caught.** The control unit exits the process on some errors, such as a bad instruction or a missing exit. The debugger reports these as a stop (`Program exited with code N`) and carries on.
+* **`quit` does not exit the process.** It ends `repl()` or sets `CommandResult.quit`. The caller decides what happens next.
+* **Errors never end the session.** Only `quit` and Ctrl-D do. Ctrl-C at the prompt prints a reminder instead of quitting.
 
 ## Using it from code
 
@@ -254,7 +341,7 @@ Everything except `read_command` and `repl` is free of `print`, `input` and `sys
 ### Layers
 
 | Layer | Methods | Returns |
-|---|---|---|
+| --- | --- | --- |
 | Parsing | `parse(line)` | A validated `ExecutionCommand`. No I/O. Raises `InvalidCommandError` for bad input |
 | Executing | `execute(ec)`, `submit(line)` | A `CommandResult`. Never raises for user errors. `submit` also parses, and returns an empty result for a blank line |
 | Running | `step()`, `run_chunk(n)`, `continue_execution()` | A `Stop`. `run_chunk` returns `None` if `n` instructions ran and the program is still going |
@@ -267,9 +354,9 @@ Everything except `read_command` and `repl` is free of `print`, `input` and `sys
 
 ### Result types
 
-- **`CommandResult`:** `lines` holds the text to show, `ok` is `False` when the command was rejected, `output` is captured program text, and `quit` is set by `quit`. The other fields carry the same information as data so panels need no text parsing: `stop`, `registers`, `memory` (with `memory_unit` and `memory_fmt`), `breakpoints` and `radix`. `text` joins `lines`.
-- **`Stop`:** `reason` is a `StopReason` (`STEPPED`, `BREAKPOINT`, `FINISHED`, `EXITED`, `FAULT`), plus `line` (1-based, the next line to run) and, for exits and faults, `exit_code`, `exit_name` and `message`.
-- **`SourceLine`:** `number` (1-based), `text`, `is_current` and `has_breakpoint`.
+* **`CommandResult`:** `lines` holds the text to show, `ok` is `False` when the command was rejected, `output` is captured program text, and `quit` is set by `quit`. The other fields carry the same information as data so panels need no text parsing: `stop`, `registers`, `memory` (with `memory_unit` and `memory_fmt`), `breakpoints` and `radix`. `text` joins `lines`.
+* **`Stop`:** `reason` is a `StopReason` (`STEPPED`, `BREAKPOINT`, `FINISHED`, `EXITED`, `FAULT`), plus `line` (1-based, the next line to run) and, for exits and faults, `exit_code`, `exit_name` and `message`.
+* **`SourceLine`:** `number` (1-based), `text`, `is_current` and `has_breakpoint`.
 
 ### Staying responsive
 
@@ -293,21 +380,23 @@ The tests are in `tests/parser/test_debugger.py` and run with `pytest`. They use
 
 Two settings at the top of the test file may need adjusting:
 
-- `DEBUGGER_MODULE` is the import path of the debugger.
-- `UNMAPPED_ERROR` is the exception the fake memory raises for an unmapped address. It is `MemoryError`, matching what `Data_Memory.read_bytes` raises.
+* `DEBUGGER_MODULE` is the import path of the debugger.
+* `UNMAPPED_ERROR` is the exception the fake memory raises for an unmapped address. It is `MemoryError`, matching what `Data_Memory.read_bytes` raises.
 
 `TestRealRegisterPattern` runs against the project's real `REGISTER_PATTERN`, so a failure there means the parser rejects a register name the register file supports.
+
+`tests/bridge/test_syscall.py` tests `Syscall.write()` directly; because its fixture constructs `Syscall` via `__new__`, `Syscall.write()` guards `on_write` with `getattr(self, "on_write", None)`.
 
 ## Where to learn more
 
 Since the command syntax follows GDB, its documentation is the best reference for anything not covered here.
 
-- **GDB documentation home:** <https://sourceware.org/gdb/documentation/>
-- **GDB User Manual (current):** <https://sourceware.org/gdb/current/onlinedocs/gdb/>
-- **Breakpoints:** <https://sourceware.org/gdb/current/onlinedocs/gdb/Set-Breaks.html>
-- **Continuing and stepping:** <https://sourceware.org/gdb/current/onlinedocs/gdb/Continuing-and-Stepping.html>
-- **Examining memory (`x`):** <https://sourceware.org/gdb/current/onlinedocs/gdb/Memory.html>
-- **Registers:** <https://sourceware.org/gdb/current/onlinedocs/gdb/Registers.html>
-- **Output formats and radix:** <https://sourceware.org/gdb/current/onlinedocs/gdb/Output-Formats.html> and <https://sourceware.org/gdb/current/onlinedocs/gdb/Numbers.html>
+* **GDB documentation home:** <https://sourceware.org/gdb/documentation/>
+* **GDB User Manual (current):** <https://sourceware.org/gdb/current/onlinedocs/gdb/>
+* **Breakpoints:** <https://sourceware.org/gdb/current/onlinedocs/gdb/Set-Breaks.html>
+* **Continuing and stepping:** <https://sourceware.org/gdb/current/onlinedocs/gdb/Continuing-and-Stepping.html>
+* **Examining memory (`x`):** <https://sourceware.org/gdb/current/onlinedocs/gdb/Memory.html>
+* **Registers:** <https://sourceware.org/gdb/current/onlinedocs/gdb/Registers.html>
+* **Output formats and radix:** <https://sourceware.org/gdb/current/onlinedocs/gdb/Output-Formats.html> and <https://sourceware.org/gdb/current/onlinedocs/gdb/Numbers.html>
 
 If GDB is installed locally, `help COMMAND` inside it (for example `help x`) and `info gdb` in a terminal show the same material offline.

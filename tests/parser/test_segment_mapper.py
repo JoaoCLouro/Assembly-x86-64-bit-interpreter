@@ -225,7 +225,7 @@ class TestSegmentMapperStackAndLogic(unittest.TestCase):
         self.mapper.align_stack(self.mapper.memory, stack_limit=0x7FFF00000000)
 
         # Aligned RSP target = 0x7fffffffe000
-        self.mapper.registers.write_reg.assert_called_with("rsp", 0x7FFFFFFFE000, False)  # type: ignore #tyo
+        self.mapper.memory.push.assert_called_once_with((0).to_bytes(8, "little"))  # type: ignore #tyo
 
     def test_push_arguments(self):
         self.mapper.registers.read_reg.side_effect = [
@@ -236,12 +236,11 @@ class TestSegmentMapperStackAndLogic(unittest.TestCase):
         argv = ["arg1", "arg2"]
         addresses = self.mapper.push_arguments(argv)
 
-        arg2_expected = (b"arg2" + b"\x00")[::-1]
-        arg1_expected = (b"arg1" + b"\x00")[::-1]
+        arg2_expected = b"arg2\x00".ljust(8, b"\x00")
+        arg1_expected = b"arg1\x00".ljust(8, b"\x00")
 
         self.mapper.memory.push.assert_any_call(arg2_expected)  # type: ignore #tyo
         self.mapper.memory.push.assert_any_call(arg1_expected)  # type: ignore #tyo
-        self.mapper.memory.push.assert_any_call(b"\x00")  # type: ignore #tyo
 
         self.assertEqual(addresses, [0x100, 0x90])
 
@@ -417,8 +416,13 @@ class TestSegmentMapperStackIsolationBoundary(unittest.TestCase):
             argvcount=0, argv=None, memory=mapper.memory, stack_limit=0x1000
         )
 
-        # When argv is empty/None, memory.push is called exactly once for argc (0)
-        mapper.memory.push.assert_called_once_with((0).to_bytes(8, "little"))
+        from unittest.mock import call
+
+        zero = (0).to_bytes(8, "little")
+        self.assertEqual(
+            mapper.memory.push.call_args_list,
+            [call(zero), call(zero), call(zero)],
+        )
 
 
 class TestEquParsingAndExecution(unittest.TestCase):

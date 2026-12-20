@@ -1080,17 +1080,22 @@ class Segment_Mapper:
         :rtype: int
         """
         self.registers.write_reg("rsp", stack_start, False)
-        # Step 1: push argument strings
-        if argv is not None:
-            argv_addr: list[int] = self.push_arguments(argv)
-            # Step 2: push argument pointers
-            for addr in argv_addr:
-                self.memory.push(addr.to_bytes(8, "little"))
-            # Step 3: push argc
-            memory.push((0).to_bytes(8, "little"))
+
+        # Step 1: push argument strings (high -> low)
+        argv_addr: list[int] = self.push_arguments(argv) if argv is not None else []
+
+        # Step 2: align so final rsp (after NULLs + argv ptrs + argc) is 16-byte aligned
+        pointer_block_bytes = (
+            len(argv_addr) + 3
+        ) * 8  # envp NULL, argv NULL, ptrs, argc
+        self.align_stack(memory, stack_limit, upcoming_bytes=pointer_block_bytes)
+
+        # Step 3: push envp NULL, argv NULL, argv pointers (reversed order), then argc
+        memory.push((0).to_bytes(8, "little"))
+        memory.push((0).to_bytes(8, "little"))
+        for addr in argv_addr:
+            memory.push(addr.to_bytes(8, "little"))
         memory.push(argvcount.to_bytes(8, "little"))
-        # Step 4: align the stack and verify its size
-        self.align_stack(memory, stack_limit)
 
     def push_arguments(self, argv: list[str]) -> list[int]:
         """
@@ -1104,15 +1109,22 @@ class Segment_Mapper:
         """
         addresses: list[int] = []
         for arg in reversed(argv):
-            # Reverses arg_bytes to give the correct push order
-            arg_bytes = (arg.encode("utf-8") + b"\x00")[::-1]
-            for i in range(0, len(arg_bytes), 8):
-                self.memory.push(arg_bytes[i : i + 8])
+            arg_bytes = arg.encode("utf-8") + b"\x00"
+            chunks = [
+                arg_bytes[i : i + 8].ljust(8, b"\x00")
+                for i in range(0, len(arg_bytes), 8)
+            ]
+            for chunk in reversed(chunks):
+                self.memory.push(chunk)
             addresses.append(self.registers.read_reg("rsp"))
-        self.memory.push(b"\x00")
         return addresses
 
-    def align_stack(self, memory: Data_Memory, stack_limit: int) -> None:
+    def align_stack(
+        self,
+        memory: Data_Memory,
+        stack_limit: int,
+        upcoming_bytes: int = 0,
+    ) -> None:
         """
         Align stack pointer to 16 bits.
 
@@ -1120,14 +1132,18 @@ class Segment_Mapper:
         :type memory: Data_Memory
         :param stack_limit: maximum value the stack pointer can reach
         :type stack_limit: int
+        :param upcoming_bytes: number of bytes that will be pushed onto the stack
+        :type upcoming_bytes: int
         """
         rsp: int = self.registers.read_reg("rsp")
-        misalignment: int = rsp % 16
+        misalignment: int = (rsp - upcoming_bytes) % 16
         if misalignment != 0:
-            rsp -= misalignment
             try:
-                self.check_stack_limit(rsp, stack_limit)
-                self.registers.write_reg("rsp", rsp, False)
+                self.check_stack_limit(rsp - misalignment - upcoming_bytes, stack_limit)
+                if misalignment == 8:
+                    memory.push((0).to_bytes(8, "little"))
+                else:
+                    self.registers.write_reg("rsp", rsp - misalignment, False)
             except OverflowError as e:
                 print(e)
                 sys.exit(ExitCode.STACK_OVERFLOW)

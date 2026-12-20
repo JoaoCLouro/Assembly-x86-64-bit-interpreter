@@ -1,5 +1,6 @@
 import ctypes
 import os
+from collections.abc import Callable
 
 from interpreter._paths import LIBSCL_PATH
 
@@ -45,11 +46,12 @@ class Syscall:
     # simulated memory (open() needs a path but has no length argument).
     MAX_PATH_LEN: int = 4096
 
-    __slots__ = ["lib", "memory", "registers"]
+    __slots__ = ["lib", "memory", "on_write", "registers"]
 
     def __init__(self, registers: Registers_Interface, memory: Data_Memory):
         self.registers = registers
         self.memory = memory
+        self.on_write: Callable[[int, bytes], int] | None = None
 
         # C lib initializer
         # lib/ lives at the project root, one directory up from this file (bridges/)
@@ -183,6 +185,10 @@ class Syscall:
         :rtype: int
         """
         data = self.memory.read_bytes(addr, size)
+        on_write: Callable[[int, bytes], int] | None = getattr(self, "on_write", None)
+        if fd in (self.STDOUT, self.STDERR) and on_write is not None:
+            return on_write(fd, data[:size])
+
         buffer = (ctypes.c_uint8 * size).from_buffer_copy(data)
         return self.lib.sys_write(fd, buffer, size)
 

@@ -36,6 +36,7 @@ class DebugCLI(App[None]):
         self.history_index: int = -1
         self._light_mode: bool = False
         self._log_entries: list[tuple[str, str]] = []
+        self._terminal_entries: list[tuple[str, str]] = []
 
     BINDINGS: ClassVar[list[BindingType]] = [
         ("q", "quit", "Quit"),
@@ -152,6 +153,37 @@ class DebugCLI(App[None]):
             self._apply_screen_theme_class()
             self.update_panels()
             self._refresh_log()
+            self._refresh_terminal()
+
+    def _render_terminal_entry(
+        self, terminal_log: RichLog, kind: str, content: str
+    ) -> None:
+        if kind == "error":
+            terminal_log.write(Text(content, style=self._error_style))
+        elif kind == "status":
+            terminal_log.write(Text(content, style=self._label_style))
+        else:
+            terminal_log.write(content)
+
+    def _write_terminal(
+        self,
+        kind: str,
+        content: str,
+        terminal_log: RichLog | None = None,
+    ) -> None:
+        self._terminal_entries.append((kind, content))
+        target = (
+            terminal_log
+            if terminal_log is not None
+            else self.query_one(".program_terminal", RichLog)
+        )
+        self._render_terminal_entry(target, kind, content)
+
+    def _refresh_terminal(self) -> None:
+        terminal_log = self.query_one(".program_terminal", RichLog)
+        terminal_log.clear()
+        for kind, content in self._terminal_entries:
+            self._render_terminal_entry(terminal_log, kind, content)
 
     def _render_log_entry(self, output_log: RichLog, kind: str, content: str) -> None:
         if kind == "prompt":
@@ -215,31 +247,38 @@ class DebugCLI(App[None]):
         event.input.value = ""
 
         output_log = self.query_one(".debug_output", RichLog)
+        terminal_log = self.query_one(".program_terminal", RichLog)
         self._write_log("prompt", f">>> {user_input}", output_log)
 
         tokens = user_input.lower().split()
         if tokens[:2] == ["no", "help"] or tokens[0] in ("nohelp", "nh"):
             extra = tokens[2:] if tokens[:2] == ["no", "help"] else tokens[1:]
             if extra:
-                self._write_log("plain", "'no help' takes no arguments.", output_log)
+                msg = "'no help' takes no arguments."
+                self._write_log("plain", msg, output_log)
+                self._write_terminal("error", msg, terminal_log)
             else:
                 self._set_help_visible(False, output_log)
             return
 
         if tokens[0] in ("light", "dark"):
             if len(tokens) > 1:
-                self._write_log("plain", "Usage: theme [light|dark]", output_log)
+                msg = "Usage: theme [light|dark]"
+                self._write_log("plain", msg, output_log)
+                self._write_terminal("error", msg, terminal_log)
             else:
-                self._set_theme(tokens[0], output_log)
+                self._set_theme(tokens[0], output_log, terminal_log)
             return
 
         if tokens[0] == "theme":
             if len(tokens) == 1:
-                self._set_theme("toggle", output_log)
+                self._set_theme("toggle", output_log, terminal_log)
             elif len(tokens) == 2:
-                self._set_theme(tokens[1], output_log)
+                self._set_theme(tokens[1], output_log, terminal_log)
             else:
-                self._write_log("plain", "Usage: theme [light|dark]", output_log)
+                msg = "Usage: theme [light|dark]"
+                self._write_log("plain", msg, output_log)
+                self._write_terminal("error", msg, terminal_log)
             return
 
         result = self.debugger.submit(user_input)
@@ -248,10 +287,18 @@ class DebugCLI(App[None]):
             self._set_help_visible(True, output_log)
             return
 
+        log_kind = "plain" if result.ok else "error"
         for line in result.lines:
-            self._write_log("plain", escape(line), output_log)
+            self._write_log(
+                log_kind, line if log_kind == "error" else escape(line), output_log
+            )
+
         if result.output:
-            self._write_log("plain", escape(result.output), output_log)
+            stdout_text = result.output.removesuffix("\n")
+            self._write_terminal("stdout", stdout_text, terminal_log)
+
+        if not result.ok and result.lines:
+            self._write_terminal("error", "\n".join(result.lines), terminal_log)
 
         self.update_panels()
 
@@ -264,13 +311,27 @@ class DebugCLI(App[None]):
             StopReason.EXITED,
             StopReason.FAULT,
         ):
+            is_error_stop = result.stop.reason is StopReason.FAULT or (
+                result.stop.reason is StopReason.EXITED and result.stop.exit_code != 0
+            )
+            if result.lines:
+                self._write_terminal(
+                    "error" if is_error_stop else "status",
+                    "\n".join(result.lines),
+                    terminal_log,
+                )
             self._write_log(
                 "error",
                 f"\nExecution stopped: {result.stop.reason.value}",
                 output_log,
             )
 
-    def _set_theme(self, mode: str, output_log: RichLog) -> None:
+    def _set_theme(
+        self,
+        mode: str,
+        output_log: RichLog,
+        terminal_log: RichLog | None = None,
+    ) -> None:
         if mode == "toggle":
             target = "textual-dark" if self._light_mode else "textual-light"
         elif mode == "light":
@@ -278,7 +339,9 @@ class DebugCLI(App[None]):
         elif mode == "dark":
             target = "textual-dark"
         else:
-            self._write_log("plain", "Usage: theme [light|dark]", output_log)
+            msg = "Usage: theme [light|dark]"
+            self._write_log("plain", msg, output_log)
+            self._write_terminal("error", msg, terminal_log)
             return
 
         label = "light" if target == "textual-light" else "dark"
@@ -515,8 +578,21 @@ class DebugCLI(App[None]):
                 cmd_input.border_title = " Command Prompt "
                 yield cmd_input
 
-            # Registers Panel
-            reg_panel = Vertical(classes="registers")
-            reg_panel.border_title = " Registers "
-            with reg_panel:
-                yield Static(markup=False)
+            # Right Panel: Registers + Output Terminal
+            with Vertical(classes="right_panel"):
+                reg_panel = Vertical(classes="registers")
+                reg_panel.border_title = " Registers "
+                with reg_panel:
+                    yield Static(markup=False)
+
+                terminal_panel = Vertical(classes="terminal_wrapper")
+                terminal_panel.border_title = " Output Terminal "
+                with terminal_panel:
+                    yield RichLog(
+                        highlight=False,
+                        markup=False,
+                        wrap=True,
+                        min_width=0,
+                        auto_scroll=True,
+                        classes="program_terminal",
+                    )

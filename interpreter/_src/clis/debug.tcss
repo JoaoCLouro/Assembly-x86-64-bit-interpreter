@@ -74,17 +74,38 @@ Screen {
     background: $surface-lighten-2;
 }
 
-/* Right Panel: Registers */
-.registers {
+/* Right Panel: Registers & Output Terminal */
+.right_panel {
     width: 20%;
     height: 100%;
+}
+
+.registers {
+    width: 100%;
+    height: auto;
+    max-height: 60%;
     border: round $warning;
     border-title-color: $warning-lighten-1;
     border-title-style: bold;
     background: $surface;
     padding: 1 2;
-    overflow-y: scroll;
+    overflow-y: auto;
     overflow-x: auto;
+}
+
+.terminal_wrapper {
+    width: 100%;
+    height: 1fr; /* Uses remaining height below Registers */
+    border: round $error;
+    border-title-color: $error-lighten-2;
+    border-title-style: bold;
+    background: $surface-darken-1;
+}
+
+.program_terminal {
+    padding: 1 1;
+    background: transparent;
+    color: $text;
 }
 
 ScrollBar {
@@ -105,6 +126,7 @@ Screen.light .program,
 Screen.light .help_wrapper,
 Screen.light .debug_wrapper,
 Screen.light .registers,
+Screen.light .terminal_wrapper,
 Screen.light #debug_input {
     background: #e1e1e1;
     color: #1e1e1e;
@@ -120,7 +142,8 @@ Screen.light #debug_input:focus {
 Screen.light .program Static,
 Screen.light .registers Static,
 Screen.light .help_text,
-Screen.light .debug_output {
+Screen.light .debug_output,
+Screen.light .program_terminal {
     background: #e1e1e1;
     color: #1e1e1e;
 }

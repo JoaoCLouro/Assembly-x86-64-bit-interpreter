@@ -90,12 +90,12 @@ class TestSegmentMapperStackDeepBoundaries(unittest.TestCase):
         self.assertEqual(
             self.mapper.memory.push.call_args_list,  # type: ignore #tyo
             [
-                call(b"\x00secaps "),
-                call(b"htiw gra"),
-                call(b"\x00"),  # empty string ""
-                call(b"\x00"),  # argv terminator
+                call(b" spaces\x00"),
+                call(b"arg with"),
+                call(b"\x00" * 8),  # empty string ""
             ],
         )
+
         self.assertEqual(addresses, [0x200, 0x190])
 
     # ==========================================
@@ -131,15 +131,19 @@ class TestSegmentMapperStackDeepBoundaries(unittest.TestCase):
         argc_value = (2).to_bytes(8, "little")
 
         expected_calls = [
-            unittest.mock.call(argv0_ptr),  # type: ignore #tyo
-            unittest.mock.call(argv1_ptr),  # type: ignore #tyo
-            unittest.mock.call(null_terminator),  # type: ignore #tyo
-            unittest.mock.call(argc_value),  # type: ignore #tyo
+            unittest.mock.call(null_terminator),  # envp[0] = NULL
+            unittest.mock.call(null_terminator),  # argv[2] = NULL
+            unittest.mock.call(argv0_ptr),  # higher address slot (argv[1])
+            unittest.mock.call(argv1_ptr),  # [rsp + 8] (argv[0])
+            unittest.mock.call(argc_value),  # [rsp]
         ]
+
         self.mapper.memory.push.assert_has_calls(expected_calls, any_order=False)  # type: ignore #tyo
 
-        # 3. Did it call alignment validation at the final initialization step?
-        mock_align.assert_called_once_with(self.mapper.memory, 0x7FFF00000000)
+        # 3. Did it align the stack accounting for the 40-byte header block?
+        mock_align.assert_called_once_with(
+            self.mapper.memory, 0x7FFF00000000, upcoming_bytes=40
+        )
 
 
 if __name__ == "__main__":

@@ -16,10 +16,11 @@ Nothing here calls `print`, `input` or `sys.exit` except `read_command` and
 runs is captured and handed back, not written to the terminal.
 """
 
+import codecs
 import contextlib
 import io
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 
@@ -397,6 +398,10 @@ class Debugger:
         self._mismatch: str = ""
         # One line saying which lines are shown and why; a front end can display it.
         self.source_note: str = "No original source attached; showing the parsed lines."
+        self._decoders = {
+            1: codecs.getincrementaldecoder("utf-8")("replace"),
+            2: codecs.getincrementaldecoder("utf-8")("replace"),
+        }
 
     def attach_source(
         self,
@@ -720,7 +725,7 @@ class Debugger:
         """Execute one instruction. Safe to call after the program ended (returns that end)."""
         if self.done:
             return self._end_stop()
-        with contextlib.redirect_stdout(self._output):
+        with self._capture_io():
             stop = self._step_once()
         if stop is None and self.control_unit.finished:
             stop = Stop(StopReason.FINISHED)
@@ -742,7 +747,7 @@ class Debugger:
         """
         if self.done:
             return self._end_stop()
-        with contextlib.redirect_stdout(self._output):
+        with self._capture_io():
             for _ in range(max_steps):
                 stop = self._step_once()
                 if stop is None and self.control_unit.finished:
@@ -1252,3 +1257,21 @@ class Debugger:
         raise InvalidCommandError(
             f"Invalid command: '{word}'. Type 'help' for a list of commands."
         )
+
+    def _capture_write(self, fd: int, data: bytes) -> int:
+        self._output.write(self._decoders[fd].decode(data))
+        return len(data)
+
+    @contextlib.contextmanager
+    def _capture_io(self) -> Generator[None, None, None]:
+        syscall = getattr(self.control_unit, "syscall", None)
+        has_hook = syscall is not None and hasattr(syscall, "on_write")
+        prev = syscall.on_write if has_hook else None
+        if has_hook:
+            syscall.on_write = self._capture_write
+        try:
+            with contextlib.redirect_stdout(self._output):
+                yield
+        finally:
+            if has_hook:
+                syscall.on_write = prev

@@ -526,6 +526,8 @@ class Control_Unit:
         # needed, and the final pass preserves the section's original
         # order regardless of which thread finishes first.
         results: list[tuple[str, int | str] | None] = [None] * len(var_names)
+        errors: list[Exception] = []
+        errors_lock = threading.Lock()
 
         # At least one thread always runs, even if TOTAL_THREADS resolved to 0
         thread_count: int = max(1, TOTAL_THREADS)
@@ -537,16 +539,23 @@ class Control_Unit:
         ) // thread_count  # ceil division
 
         def _fetch_elems(start: int, end: int) -> None:
-            for i in range(start, end):
-                name = var_names[i]
-                info = section[name]
-                size: int = info["size"]  # type: ignore
-                base_addr: int = info["addresses"][0]  # type: ignore
+            try:
+                for i in range(start, end):
+                    name = var_names[i]
+                    info = section[name]
+                    size: int = info["size"]  # type: ignore
+                    base_addr: int = info["addresses"][0]  # type: ignore
 
-                data: bytes = self.memory.read_bytes(base_addr, size)  # type: ignore
-                value: int = int.from_bytes(data, byteorder="little", signed=True)
+                    data: bytes = self.memory.read_bytes(base_addr, size)  # type: ignore
+                    value: int = int.from_bytes(data, byteorder="little", signed=True)
 
-                results[i] = (name, Control_Unit._format_value(value, size, num_rep))
+                    results[i] = (
+                        name,
+                        Control_Unit._format_value(value, size, num_rep),
+                    )
+            except Exception as exc:  # noqa: BLE001 - re-raised in caller
+                with errors_lock:
+                    errors.append(exc)
 
         threads: list[threading.Thread] = []
         for t in range(thread_count):
@@ -561,6 +570,9 @@ class Control_Unit:
 
         for thread in threads:
             thread.join()
+
+        if errors:
+            raise errors[0]
 
         for entry in results:
             assert entry is not None  # every slot is written by exactly one thread

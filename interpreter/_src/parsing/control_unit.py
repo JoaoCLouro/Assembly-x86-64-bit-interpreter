@@ -117,9 +117,10 @@ class Control_Unit:
     # Callable methods
     # ------------------
 
-    def run(self) -> ExitCode:
+    def run(self) -> int:
         """
-        Runs the interpreter
+        Runs the interpreter and returns its exit status (an internal
+        ExitCode on interpreter errors, or the guest's exit syscall status).
         """
         self.rip += 1
         # Improve this loop to enable debugging features
@@ -130,7 +131,11 @@ class Control_Unit:
                 print(f"CPU Exception: {e} at line {self.rip + 1}.")
                 self.finished = True
             except SystemExit as e:
-                print(f"Exit due to {e} at line {self.rip + 1}.")
+                # Guest exits carry the process status as a plain int and
+                # should not pollute the program's stdout; internal exits
+                # carry an ExitCode enum and are reported here.
+                if isinstance(e.code, ExitCode):
+                    print(f"Exit due to {e} at line {self.rip + 1}.")
                 return e.code  # type: ignore
         return ExitCode.SUCCESS
 

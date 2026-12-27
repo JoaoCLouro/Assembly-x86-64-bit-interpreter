@@ -1,6 +1,8 @@
 import ctypes
 import os
+import sys
 from collections.abc import Callable
+from typing import NoReturn
 
 from interpreter._paths import LIBSCL_PATH
 
@@ -125,7 +127,7 @@ class Syscall:
                 result = self.getrandom(rdi, rsi)
                 result_changed = True
             case self.SYS_EXIT:
-                return self.exit()
+                self.exit()
             case _:
                 return -1
 
@@ -134,11 +136,14 @@ class Syscall:
             return result
         return 0
 
-    def exit(self) -> int:
+    def exit(self) -> NoReturn:
         """
-        Signals the termination of the simulator process.
+        Terminates execution with the guest-supplied exit status in rdi.
+        Only the low 8 bits are kept, matching POSIX host process exit
+        status semantics.
         """
-        return 1
+        status: int = self.registers.read_reg("rdi") & 0xFF
+        sys.exit(status)
 
     def read(self, fd: int, addr: int, size: int) -> int:
         """

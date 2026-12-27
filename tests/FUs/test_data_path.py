@@ -78,6 +78,17 @@ def test_load_values(data_path):
     assert data_path.op2 == op2
 
 
+def test_load_values_assigns_cleared_operand_for_first_one_operand_instruction(
+    data_path,
+):
+    op1 = create_mock_operand(type_=1, expression="rax")
+    op2 = create_mock_operand(is_valid=False)
+    data_path.load_values("push", op1, op2)
+
+    data_path.validate_stack_condition()
+    assert data_path.op2 is op2
+
+
 def test_load_rip(data_path):
     data_path.load_rip(42)
     assert data_path.rip == 42

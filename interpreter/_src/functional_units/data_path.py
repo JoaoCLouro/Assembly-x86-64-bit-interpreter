@@ -95,11 +95,12 @@ class Data_Path:
         """
         self.opcode = self.get_opcode(instruction)
 
-        if op1 and op1.is_valid():
-            self.op1 = op1
-
-        if op2 and op2.is_valid():
-            self.op2 = op2
+        # Always keep both operand slots populated. Validators inspect
+        # ``is_valid()`` themselves, and one-operand instructions still need
+        # the cleared op2 slot to exist so validation can check that it is
+        # unused on the very first instruction executed.
+        self.op1 = op1
+        self.op2 = op2
 
     def load_rip(self, rip: int) -> None:
         """

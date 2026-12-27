@@ -694,6 +694,44 @@ class TestEquParsingAndExecution(unittest.TestCase):
 
         self.assertEqual(self.mapper.constants["MAX"], {"line": 2, "value": 10})
 
+    def test_parse_section_loads_data_sections_after_text(self):
+        self.mapper.memory_list = [
+            ["section", ".text"],
+            ["_start:"],
+            ["mov", "rax", "1"],
+            ["section", ".data"],
+            ["val:", "dq", "42"],
+            ["section", ".bss"],
+            ["buf:", "resb", "4"],
+        ]
+
+        self.mapper._parse_section()
+
+        self.assertIn("val", self.mapper.data_segment)
+        self.assertIn("buf", self.mapper.bss_segment)
+        self.assertEqual(
+            self.mapper.data_segment["val"]["addresses"],
+            list(range(0x600000, 0x600008)),
+        )
+        self.assertEqual(
+            self.mapper.bss_segment["buf"]["addresses"],
+            [0x700000, 0x700001, 0x700002, 0x700003],
+        )
+
+    def test_parse_section_continues_addresses_across_repeated_sections(self):
+        self.mapper.memory_list = [
+            ["section", ".data"],
+            ["first:", "db", "1"],
+            ["section", ".text"],
+            ["section", ".data"],
+            ["second:", "db", "2"],
+        ]
+
+        self.mapper._parse_section()
+
+        self.assertEqual(self.mapper.data_segment["first"]["addresses"], [0x600000])
+        self.assertEqual(self.mapper.data_segment["second"]["addresses"], [0x600001])
+
     def test_parse_section_loads_standalone_equ_and_skips_empty_lines(self):
         self.mapper.memory_list = [
             [],

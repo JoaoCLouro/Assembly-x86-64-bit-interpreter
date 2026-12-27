@@ -249,14 +249,23 @@ class Segment_Mapper:
 
             elif not self._data_format_validation(tokens, index, section):
                 sys.exit(ExitCode.DATA_FORMAT_ERROR)
-            elif "times" in tokens:
-                current_rip = self._load_timed_data(tokens, section, current_rip)
-            elif len(tokens) > 3 or Segment_Mapper._any_string(tokens[2:]):
-                current_rip = self._load_multiple_data(
-                    formatted_tokens, section, current_rip, raw_line=tokens
-                )
             else:
-                current_rip = self._load_single_data(tokens, section, current_rip)
+                try:
+                    if "times" in tokens:
+                        current_rip = self._load_timed_data(
+                            tokens, section, current_rip
+                        )
+                    elif len(tokens) > 3 or Segment_Mapper._any_string(tokens[2:]):
+                        current_rip = self._load_multiple_data(
+                            formatted_tokens, section, current_rip, raw_line=tokens
+                        )
+                    else:
+                        current_rip = self._load_single_data(
+                            tokens, section, current_rip
+                        )
+                except ValueError as e:
+                    print(f"INVALID {section.upper()} DECLARATION AT LINE {index}: {e}")
+                    sys.exit(ExitCode.DATA_FORMAT_ERROR)
             index += 1
 
         return current_rip, index
@@ -368,7 +377,7 @@ class Segment_Mapper:
         # size declaration of the variable
         number_of_bytes: int = SIZE_DIRECTIVES[line[3]][0]
         # total number of bytes to allocate
-        size: int = number_of_bytes * times
+        size: int = Segment_Mapper._validated_allocation_size(times, number_of_bytes)
 
         addresses: list[Address] = self._define_segment(
             section, line[0].strip(":"), size, current_rip
@@ -588,7 +597,13 @@ class Segment_Mapper:
                 # plain reserve form: [label, size_spec, count]
                 number_of_bytes: int = SIZE_DIRECTIVES[tokens[1]][0]
 
-            size: int = number_of_bytes * times
+            try:
+                size: int = Segment_Mapper._validated_allocation_size(
+                    times, number_of_bytes
+                )
+            except ValueError as e:
+                print(f"INVALID BSS DECLARATION AT LINE {index}: {e}")
+                sys.exit(ExitCode.BSS_FORMAT_ERROR)
             if not Segment_Mapper._exists_in_section(label, self.bss_segment):
                 self.bss_segment[label] = {"size": size, "addresses": []}
 
@@ -1271,6 +1286,22 @@ class Segment_Mapper:
         is_initialized = SIZE_DIRECTIVES[specifier][1]
         return is_initialized if section in ("data", "rodata") else not is_initialized
 
+    # Upper bound for a single data/bss declaration to prevent accidental or
+    # malicious multi-gigabyte allocations from an assembly file.
+    MAX_SECTION_BYTES: int = 64 * 1024 * 1024
+
+    @staticmethod
+    def _validated_allocation_size(times: int, number_of_bytes: int) -> int:
+        if times <= 0:
+            raise ValueError(f"count must be positive, got {times}")
+        total = times * number_of_bytes
+        if total > Segment_Mapper.MAX_SECTION_BYTES:
+            raise ValueError(
+                f"allocation of {total} bytes exceeds limit "
+                f"of {Segment_Mapper.MAX_SECTION_BYTES} bytes"
+            )
+        return total
+
     @staticmethod
     def _write_section_to_memory(
         memory: Data_Memory,
@@ -1282,6 +1313,10 @@ class Segment_Mapper:
     ) -> None:
         """
         Writes a section to memory with a given initial value.
+
+        Integer values are range-checked against the declared width and
+        encoded as two's complement (negative values included). Non-numeric
+        strings are encoded as UTF-8 and must fit the declared width.
 
         :param memory: Data_Memory object used to hold the program's memory
         :type memory: Data_Memory
@@ -1295,25 +1330,36 @@ class Segment_Mapper:
         :type current_rip: Address
         :param value: initial value to write into the section
         :type value: int | str
+        :raises ValueError: If value does not fit the declared width
         """
-        byte_value: bytes
-        try:
-            # base=0 makes int() auto-detect 0x/0o/0b prefixes (and still
-            # parses plain decimal strings normally) - plain int(value)
-            # raises ValueError on a hex literal like "0x0a", which was
-            # silently falling through to the string-encoding fallback
-            # below and writing the literal characters '0','x','0','a'
-            # instead of the intended single byte 0x0a. int(x, 0) requires
-            # a str, not an int, hence the isinstance check (value defaults
-            # to the int 0 for BSS's always-uninitialized writes).
-            parsed = value if isinstance(value, int) else int(value, 0)
-            byte_value = parsed.to_bytes(specifier, "little")
-            for i in range(times):
-                memory.write_bytes(current_rip + i * specifier, byte_value, specifier)
-        except ValueError:
-            byte_value = (str(value).encode())[:specifier].ljust(specifier, b"\x00")
-            for i in range(times):
-                memory.write_bytes(current_rip + i * specifier, byte_value, specifier)
+        parsed: int | None
+        if isinstance(value, int):
+            parsed = value
+        else:
+            text = value.strip()
+            try:
+                if text.lower().startswith(("0x", "+0x", "-0x", "0b", "0o")):
+                    parsed = int(text, 0)
+                else:
+                    parsed = int(text, 10)
+            except ValueError:
+                parsed = None
+
+        if parsed is not None:
+            bits = specifier * 8
+            min_value = -(1 << (bits - 1))
+            max_value = (1 << bits) - 1
+            if not min_value <= parsed <= max_value:
+                raise ValueError(f"value {parsed} does not fit in {specifier} byte(s)")
+            byte_value = (parsed & max_value).to_bytes(specifier, "little")
+        else:
+            encoded = str(value).encode("utf-8")
+            if len(encoded) > specifier:
+                raise ValueError(f"string {value!r} is longer than {specifier} byte(s)")
+            byte_value = encoded.ljust(specifier, b"\x00")
+
+        for i in range(times):
+            memory.write_bytes(current_rip + i * specifier, byte_value, specifier)
 
     @staticmethod
     def _valid_variable_name(name: str) -> bool:

@@ -384,9 +384,59 @@ class TestSegmentMapperMemoryWritingAndConstants(unittest.TestCase):
             specifier=2,
             addresses=[0x20],
             current_rip=0x20,
-            value="'XY'",
+            value="-1",
         )
-        mock_mem.write_bytes.assert_called_with(0x20, b"'X", 2)
+        mock_mem.write_bytes.assert_called_with(0x20, b"\xff\xff", 2)
+
+        Segment_Mapper._write_section_to_memory(
+            mock_mem,
+            times=1,
+            specifier=2,
+            addresses=[0x30],
+            current_rip=0x30,
+            value="XY",
+        )
+        mock_mem.write_bytes.assert_called_with(0x30, b"XY", 2)
+
+    def test_write_section_to_memory_rejects_out_of_range_values(self):
+        mock_mem = MagicMock()
+        for value, specifier in [("-129", 1), ("256", 1), ("4294967296", 4)]:
+            with (
+                self.subTest(value=value, specifier=specifier),
+                self.assertRaises(ValueError),
+            ):
+                Segment_Mapper._write_section_to_memory(
+                    mock_mem,
+                    times=1,
+                    specifier=specifier,
+                    addresses=[0x10],
+                    current_rip=0x10,
+                    value=value,
+                )
+        mock_mem.write_bytes.assert_not_called()
+
+    def test_write_section_to_memory_rejects_oversized_string(self):
+        mock_mem = MagicMock()
+        with self.assertRaises(ValueError):
+            Segment_Mapper._write_section_to_memory(
+                mock_mem,
+                times=1,
+                specifier=2,
+                addresses=[0x10],
+                current_rip=0x10,
+                value="abc",
+            )
+
+    def test_validated_allocation_size_rejects_non_positive_and_huge_counts(self):
+        with self.assertRaises(ValueError):
+            Segment_Mapper._validated_allocation_size(-4, 1)
+        with self.assertRaises(ValueError):
+            Segment_Mapper._validated_allocation_size(0, 1)
+        with self.assertRaises(ValueError):
+            Segment_Mapper._validated_allocation_size(
+                Segment_Mapper.MAX_SECTION_BYTES + 1, 1
+            )
+        self.assertEqual(Segment_Mapper._validated_allocation_size(4, 2), 8)
 
     @patch("sys.exit")
     @patch("builtins.print")

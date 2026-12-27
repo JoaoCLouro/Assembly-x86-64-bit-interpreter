@@ -46,6 +46,11 @@ class Syscall:
     # simulated memory (open() needs a path but has no length argument).
     MAX_PATH_LEN: int = 4096
 
+    # Safety cap for guest-controlled I/O buffer sizes (read/write/getrandom).
+    # Without a bound, a guest request like rdx = 10**12 makes Python allocate
+    # an arbitrary host buffer via (ctypes.c_uint8 * size)().
+    MAX_IO_SIZE: int = 1 << 20  # 1 MiB
+
     __slots__ = ["lib", "memory", "on_write", "registers"]
 
     def __init__(self, registers: Registers_Interface, memory: Data_Memory):
@@ -155,6 +160,9 @@ class Syscall:
         :return: Number of bytes actually read, or -1 on error/unknown fd
         :rtype: int
         """
+        if not self._valid_io_size(size):
+            return -1
+
         buffer = (ctypes.c_uint8 * size)()
         read_count = self.lib.sys_read(fd, buffer, size)
 
@@ -184,6 +192,9 @@ class Syscall:
         :return: Number of bytes actually written, or -1 on error/unknown fd
         :rtype: int
         """
+        if not self._valid_io_size(size):
+            return -1
+
         data = self.memory.read_bytes(addr, size)
         on_write: Callable[[int, bytes], int] | None = getattr(self, "on_write", None)
         if fd in (self.STDOUT, self.STDERR) and on_write is not None:
@@ -234,6 +245,9 @@ class Syscall:
         :return: Number of random bytes actually written, or -1 on error
         :rtype: int
         """
+        if not self._valid_io_size(size):
+            return -1
+
         buffer = (ctypes.c_uint8 * size)()
         got = self.lib.sys_getrandom(buffer, size)
 
@@ -246,6 +260,11 @@ class Syscall:
             data = data.ljust(size, b"\x00")
         self.memory.write_bytes(addr, data, size)
         return got
+
+    @classmethod
+    def _valid_io_size(cls, size: int) -> bool:
+        """Rejects negative or excessively large guest-controlled I/O sizes."""
+        return 0 <= size <= cls.MAX_IO_SIZE
 
     def _read_c_string(self, addr: int, max_len: int = MAX_PATH_LEN) -> bytes:
         """

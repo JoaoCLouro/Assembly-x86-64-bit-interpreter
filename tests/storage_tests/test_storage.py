@@ -163,6 +163,13 @@ class TestConvertToJson:
 
         assert result == ["mov eax, 1", "add eax, ebx", "sub eax, 1"]
 
+    def test_keeps_semicolons_inside_string_literals(self, tmp_path):
+        source = "msg: db \"a;b\" ; trailing comment\nother: db 'x;y' ; note\n"
+        (tmp_path / "program.asm").write_text(source)
+        Storage.convert_to_json("program.asm")
+        result = json.loads((tmp_path / "cache" / "program.json").read_text())
+        assert result == ['msg: db "a;b"', "other: db 'x;y'"]
+
     def test_comment_only_line_is_skipped(self, tmp_path):
         (tmp_path / "program.asm").write_text("nop\n  ; a comment-only line\nhlt\n")
         Storage.convert_to_json("program.asm")

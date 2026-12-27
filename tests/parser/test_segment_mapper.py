@@ -265,6 +265,8 @@ class TestSegmentMapperParsingAndTokenization(unittest.TestCase):
             "db 'string with spaces', 0, 10b",
             "    ; only a comment line",
             "valh: dq 7Ch, 0b1101, -45d",
+            'msg: db "a;b" ; trailing comment',
+            "smsg: db 'x;y'",
         ]
 
         mapper._load_program("dummy.asm")
@@ -278,6 +280,8 @@ class TestSegmentMapperParsingAndTokenization(unittest.TestCase):
         self.assertEqual(
             mapper.memory_list[3], ["valh:", "dq", "7Ch", "0b1101", "-45d"]
         )
+        self.assertEqual(mapper.memory_list[4], ["msg:", "db", '"a;b"'])
+        self.assertEqual(mapper.memory_list[5], ["smsg:", "db", "'x;y'"])
 
 
 class TestSegmentMapperTextAndLabelDiscovery(unittest.TestCase):

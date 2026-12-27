@@ -477,8 +477,9 @@ class TestRun:
 
         monkeypatch.setattr(type(control_unit), "_step", raising_step)
 
-        control_unit.run()
+        result = control_unit.run()
 
+        assert result == ExitCode.IRRECOVERABLE_ERROR
         assert control_unit.finished is True
         assert "CPU Exception" in capsys.readouterr().out
 

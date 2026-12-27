@@ -6,7 +6,7 @@ from interpreter.exit_codes import ExitCode
 
 from ..bridges.data_memory import Data_Memory
 from ..bridges.register_manager import Registers_Interface
-from ..bridges.syscall import Syscall
+from ..bridges.syscall import Syscall, SyscallSignal
 from ..functional_units.alu import ALU
 from ..functional_units.data_path import Data_Path
 from ..functional_units.fpu import FPU
@@ -261,10 +261,10 @@ class Control_Unit:
         if self.current_fu == "cpu":
             # Calls syscall decoder methods
             # cpu should always just refer to the syscall operation
-            error_code = self.syscall.syscall()
-            if error_code == -1:
+            outcome = self.syscall.syscall()
+            if outcome is SyscallSignal.UNKNOWN:
                 sys.exit(ExitCode.INVALID_SYSCALL)
-            elif error_code == 1:
+            elif outcome is SyscallSignal.EXIT:
                 self.finished = True
         else:
             current_fu: FU = self._get_current_fu()

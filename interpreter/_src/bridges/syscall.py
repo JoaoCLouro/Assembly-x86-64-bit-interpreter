@@ -1,11 +1,19 @@
 import ctypes
 import os
 from collections.abc import Callable
+from enum import Enum
 
 from interpreter._paths import LIBSCL_PATH
 
 from ..bridges.data_memory import Data_Memory
 from ..bridges.register_manager import Registers_Interface
+
+
+class SyscallSignal(Enum):
+    """Control-flow outcomes that are distinct from guest-visible return values."""
+
+    EXIT = "exit"
+    UNKNOWN = "unknown"
 
 
 class Syscall:
@@ -88,17 +96,17 @@ class Syscall:
         ]
         self.lib.sys_getrandom.restype = ctypes.c_int64
 
-    def syscall(self) -> int:
+    def syscall(self) -> int | SyscallSignal:
         """
-        Main entry point called by the control_unit when a syscall instruction
-        is executed. Reads the syscall number from rax and its arguments from
-        rdi/rsi/rdx, then dispatches to the matching handler. The handler's
-        return value (if any) is written back into rax, matching x86-64
-        Linux calling convention.\n
-        Unrecognized syscall numbers are ignored (no-op).
+        Main entry point called from the control unit when a syscall
+        instruction is executed. Reads the syscall number from rax and its
+        arguments from rdi/rsi/rdx, then dispatches to the matching handler.
+        Handler return values (including negative error codes such as -1) are
+        written back into rax and returned as plain integers.
 
-        :return: -1 If an error was signaled from the syscall execution, any otherwise
-        :rtype: int
+        :return: Handler result for normal syscalls, or a SyscallSignal for
+            control-flow outcomes that must not be confused with guest data.
+        :rtype: int | SyscallSignal
         """
         code: int = self.registers.read_reg("rax")
         rdi: int = self.registers.read_reg("rdi")
@@ -127,18 +135,18 @@ class Syscall:
             case self.SYS_EXIT:
                 return self.exit()
             case _:
-                return -1
+                return SyscallSignal.UNKNOWN
 
         if result_changed:
             self.registers.write_reg("rax", result, signed=True)
-            return result
+            return result  # type: ignore[return-value]
         return 0
 
-    def exit(self) -> int:
+    def exit(self) -> SyscallSignal:
         """
-        Signals the termination of the simulator process.
+        Signals the termination of the simulated program.
         """
-        return 1
+        return SyscallSignal.EXIT
 
     def read(self, fd: int, addr: int, size: int) -> int:
         """

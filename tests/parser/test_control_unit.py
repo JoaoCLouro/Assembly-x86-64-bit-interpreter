@@ -22,6 +22,7 @@ from unittest.mock import Mock
 import pytest
 from _pytest.monkeypatch import MonkeyPatch
 
+from interpreter._src.bridges.syscall import SyscallSignal
 from interpreter._src.parsing import control_unit as cu_module
 from interpreter._src.parsing.control_unit import Control_Unit, CPUException
 from interpreter._src.parsing.instruction_parser import Operand
@@ -301,12 +302,33 @@ class TestExecute:
 
     def test_cpu_fu_invalid_syscall_exits(self, control_unit):
         control_unit.current_fu = "cpu"
-        control_unit.syscall.syscall.return_value = -1
+        control_unit.syscall.syscall.return_value = SyscallSignal.UNKNOWN
 
         with pytest.raises(SystemExit) as exc_info:
             control_unit._execute("syscall")
 
         assert exc_info.value.code == ExitCode.INVALID_SYSCALL
+
+    def test_cpu_fu_exit_signal_finishes_program(self, control_unit):
+        control_unit.current_fu = "cpu"
+        control_unit.finished = False
+        control_unit.syscall.syscall.return_value = SyscallSignal.EXIT
+
+        control_unit._execute("syscall")
+
+        assert control_unit.finished is True
+
+    @pytest.mark.parametrize("return_value", [-1, 0, 1])
+    def test_cpu_fu_handler_results_do_not_change_control_flow(
+        self, control_unit, return_value
+    ):
+        control_unit.current_fu = "cpu"
+        control_unit.finished = False
+        control_unit.syscall.syscall.return_value = return_value
+
+        control_unit._execute("syscall")
+
+        assert control_unit.finished is False
 
     def test_alu_fu_loads_values_and_executes(self, control_unit):
         control_unit.current_fu = "alu"

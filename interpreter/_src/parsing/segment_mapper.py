@@ -318,7 +318,9 @@ class Segment_Mapper:
             return False
 
             # 5. Fast value checks
-        if not all(self._is_valid_value(val) for val in line[2:]):
+        if not all(
+            self._is_valid_value(val) or self.is_constant(val) for val in line[2:]
+        ):
             print(f"INVALID {section.upper()} VALUE DECLARATION AT LINE {index}.")
             return False
         return True
@@ -374,18 +376,7 @@ class Segment_Mapper:
             section, line[0].strip(":"), size, current_rip
         )
 
-        raw_val = self._resolve_operand_value(line[4])
-        if self.is_constant(line[4]):
-            init_val: int | str = (
-                ord(raw_val)
-                if isinstance(raw_val, str) and len(raw_val) == 1
-                else raw_val
-            )
-        elif isinstance(raw_val, str) and Segment_Mapper._is_quoted_string(raw_val):
-            unquoted = Segment_Mapper._parse_string_elem(raw_val)
-            init_val = ord(unquoted) if len(unquoted) == 1 else unquoted
-        else:
-            init_val = raw_val
+        init_val: int | str = self._resolve_initial_value(line[4])
 
         Segment_Mapper._write_section_to_memory(
             self.memory, times, number_of_bytes, addresses, current_rip, value=init_val
@@ -428,32 +419,50 @@ class Segment_Mapper:
         # strings (e.g. '123') are stored as ASCII bytes rather than integers.
         # When raw_line is omitted, fall back to inspecting line[2:] directly
         # for compatibility with callers passing quote-stripped tokens.
-        entries: list[tuple[str, bool]] = []
+        entries: list[tuple[int | str, bool]] = []
         if raw_line is not None:
             for val, raw_val in zip(line[2:], raw_line[2:], strict=True):
-                entries.append((val, Segment_Mapper._is_quoted_string(raw_val)))
+                if Segment_Mapper._is_quoted_string(raw_val):
+                    entries.append((val, True))
+                elif self.is_constant(val):
+                    resolved = self._resolve_operand_value(val)
+                    if isinstance(resolved, str) and len(resolved) == 1:
+                        resolved = ord(resolved)
+                    entries.append((resolved, isinstance(resolved, str)))
+                elif Segment_Mapper._is_numeric(val):
+                    entries.append((val, False))
+                else:
+                    entries.append((val, True))
         else:
             for val in line[2:]:
                 is_quoted = Segment_Mapper._is_quoted_string(val)
                 parsed_val = (
                     Segment_Mapper._parse_string_elem(val) if is_quoted else val
                 )
-                entries.append((parsed_val, is_quoted))
+                if not is_quoted and self.is_constant(parsed_val):
+                    resolved = self._resolve_operand_value(parsed_val)
+                    if isinstance(resolved, str) and len(resolved) == 1:
+                        resolved = ord(resolved)
+                    entries.append((resolved, isinstance(resolved, str)))
+                elif not is_quoted and Segment_Mapper._is_numeric(parsed_val):
+                    entries.append((parsed_val, False))
+                else:
+                    entries.append((parsed_val, True))
 
         # Total size must count each string CHARACTER as its own byte-slot,
         # not each string TOKEN as a single number_of_bytes-sized slot.
         size: int = 0
-        for value, is_quoted in entries:
-            if not is_quoted and Segment_Mapper._is_numeric(value):
-                size += number_of_bytes
+        for value, is_string_slot in entries:
+            if is_string_slot:
+                size += len(str(value))
             else:
-                size += len(value)
+                size += number_of_bytes
 
         # Initializes the new entry on the correct section
         self._define_segment(section, line[0].strip(":"), size, current_rip)
 
-        for value, is_quoted in entries:
-            if not is_quoted and Segment_Mapper._is_numeric(value):
+        for value, is_string_slot in entries:
+            if not is_string_slot:
                 Segment_Mapper._write_section_to_memory(
                     self.memory,
                     1,
@@ -464,7 +473,7 @@ class Segment_Mapper:
                 )
                 current_rip += number_of_bytes
             else:
-                for ch in value:
+                for ch in str(value):
                     # Pass ord(ch) so digit chars like '5' write ASCII 0x35
                     # instead of being parsed by int(ch, 0) into 0x05.
                     Segment_Mapper._write_section_to_memory(
@@ -472,6 +481,18 @@ class Segment_Mapper:
                     )
                     current_rip += 1
         return current_rip
+
+    def _resolve_initial_value(self, token: str) -> int | str:
+        """Resolve a constant or quoted-string initializer for a data variable."""
+        if self.is_constant(token):
+            value = self._resolve_operand_value(token)
+            if isinstance(value, str) and len(value) == 1:
+                return ord(value)
+            return value
+        if Segment_Mapper._is_quoted_string(token):
+            unquoted = Segment_Mapper._parse_string_elem(token)
+            return ord(unquoted) if len(unquoted) == 1 else unquoted
+        return token
 
     def _load_single_data(
         self, line: list[str], section: str, current_rip: Address
@@ -495,7 +516,12 @@ class Segment_Mapper:
         )
 
         Segment_Mapper._write_section_to_memory(
-            self.memory, 1, number_of_bytes, addresses, current_rip, value=line[2]
+            self.memory,
+            1,
+            number_of_bytes,
+            addresses,
+            current_rip,
+            value=self._resolve_initial_value(line[2]),
         )
         current_rip += size
         return current_rip

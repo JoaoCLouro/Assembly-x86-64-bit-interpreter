@@ -160,6 +160,31 @@ class TestSegmentMapperValidation(unittest.TestCase):
             )
         )
 
+    def test_data_format_validation_accepts_known_constant(self):
+        self.mapper.constants["C"] = {"line": 0, "value": 5}
+        self.assertTrue(
+            self.mapper._data_format_validation(["x", "db", "C"], 1, ".data")
+        )
+
+    def test_load_single_data_resolves_constant_initializer(self):
+        self.mapper.memory = MagicMock()
+        self.mapper.constants["C"] = {"line": 0, "value": 5}
+        self.mapper._load_single_data(["x", "db", "C"], "data", 0x600000)
+        self.mapper.memory.write_bytes.assert_called_once_with(0x600000, b"\x05", 1)
+
+    def test_load_multiple_data_resolves_constant_initializer(self):
+        self.mapper.memory = MagicMock()
+        self.mapper.constants["C"] = {"line": 0, "value": 5}
+        tokens = ["vals", "db", "C", "7"]
+        self.mapper._load_multiple_data(tokens, "data", 0x600000, raw_line=tokens)
+        self.assertEqual(
+            self.mapper.memory.write_bytes.call_args_list,
+            [
+                unittest.mock.call(0x600000, b"\x05", 1),
+                unittest.mock.call(0x600001, b"\x07", 1),
+            ],
+        )
+
     @patch.object(Segment_Mapper, "is_constant", return_value=False)
     def test_timed_data_validation(self, mock_is_constant):
         # Base case: Valid label token (no colon) matching target data section rules

@@ -360,8 +360,12 @@ def export_state(path: str, state: dict[str, int | str], exit_code: ExitCode) ->
         print(f"Invalid output path! Parent directory does not exist: {parent_dir}")
         return
 
-    with open(path, "w", encoding="utf-8") as file:
-        json.dump(state, file, indent=4)
+    try:
+        with open(path, "w", encoding="utf-8") as file:
+            json.dump(state, file, indent=4)
+    except OSError as exc:
+        print(f"Failed to export state to {path}: {exc}", file=sys.stderr)
+        return
     print(f"State exported to {path}")
 
 

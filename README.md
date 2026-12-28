@@ -278,15 +278,12 @@ instead of it defaulting to none.
 The top-level `interpreter` package exposes `Interpreter` and `ExitCode` for
 programmatically controlling and inspecting simulation runs.
 
-> **Note:** both `file_name` and `args` are required positional arguments —
-> there's no default that skips them silently. Passing `None`, or an empty
-> list, or omitting `args` doesn't run the program with "no arguments" —
-> it makes the constructor **block on an interactive `input()` prompt**
-> asking for them. For non-interactive/programmatic use, always pass a
-> real file path and a list — use a placeholder like `["_"]` if the
-> program itself doesn't read `argv`.
+> **Note:** both `file_name` and `args` are required positional arguments.
+> Passing an empty list or `None` for `args` means the program receives no
+> arguments and does not prompt. Omitting `file_name` (or passing a falsy
+> value) still falls back to an interactive `input()` prompt.
 
-#### `Interpreter(file_name: str, args: list[str], debugging: bool = False)`
+#### `Interpreter(file_name: str, args: list[str] | None, debugging: bool = False)`
 
 Constructs the interpreter: loads and parses the given `.asm` file (via
 the segment mapper), initializing memory/register state. Does **not**
@@ -294,7 +291,7 @@ execute the program — call `.run()` separately to do that.
 
 - `file_name` — path to the `.asm` file to load.
 - `args` — command-line arguments the simulated program receives (as
-  `argc`/`argv`); pass a placeholder list if the program doesn't use them.
+  `argc`/`argv`); `[]` or `None` means no arguments.
 - `debugging` — when `True`, enables trap-flag-driven single-step
   execution instead of running straight through.
 
@@ -341,9 +338,8 @@ irrecoverable error, in which case there's no valid state to return.
 from interpreter import Interpreter, ExitCode
 
 # Initialize the CPU simulator with an assembly program.
-# args=[] would trigger an interactive prompt - pass a placeholder
-# list instead if the program doesn't read argv.
-sim = Interpreter("path/to/program.asm", args=["_"])
+# Pass [] (or None) when the program doesn't use argv.
+sim = Interpreter("path/to/program.asm", args=[])
 
 # Execute program until termination or error
 exit_status = sim.run()

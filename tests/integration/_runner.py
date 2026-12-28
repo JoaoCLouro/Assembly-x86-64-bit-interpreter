@@ -7,7 +7,7 @@ from interpreter import Interpreter
 def main() -> None:
     asm_path = sys.argv[1]
 
-    interp = Interpreter(file_name=asm_path, args=["_"])
+    interp = Interpreter(file_name=asm_path, args=[])
 
     exit_code = interp.run()
     state = interp.get_state("all", 10)

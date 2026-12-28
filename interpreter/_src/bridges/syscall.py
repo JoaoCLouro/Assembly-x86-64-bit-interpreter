@@ -14,7 +14,6 @@ from ..bridges.register_manager import Registers_Interface
 class SyscallSignal(Enum):
     """Control-flow outcomes that are distinct from guest-visible return values."""
 
-    EXIT = "exit"
     UNKNOWN = "unknown"
 
 
@@ -154,12 +153,14 @@ class Syscall:
             return result  # type: ignore[return-value]
         return 0
 
-    def exit(self) -> SyscallSignal:
+    def exit(self) -> NoReturn:
         """
-        Signals the termination of the simulated program.
+        Terminates execution with the guest-supplied exit status in rdi.
+        Only the low 8 bits are kept, matching POSIX host process exit
+        status semantics.
         """
-        return SyscallSignal.EXIT
-
+        status: int = self.registers.read_reg("rdi") & 0xFF
+        sys.exit(status)
 
     def read(self, fd: int, addr: int, size: int) -> int:
         """

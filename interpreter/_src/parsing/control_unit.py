@@ -286,10 +286,7 @@ class Control_Unit:
             # cpu should always just refer to the syscall operation
             outcome = self.syscall.syscall()
             if outcome is SyscallSignal.UNKNOWN:
-                sys.exit(ExitCode.INVALID_SYSCALL)
-            elif outcome is SyscallSignal.EXIT:
-
-                self.finished = True
+                raise CPUExit(ExitCode.INVALID_SYSCALL)
         else:
             current_fu: FU = self._get_current_fu()
             if self.current_fu == "data_path" and instruction == "call":

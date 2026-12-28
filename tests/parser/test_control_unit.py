@@ -309,14 +309,16 @@ class TestExecute:
 
         assert exc_info.value.code == ExitCode.INVALID_SYSCALL
 
-    def test_cpu_fu_exit_signal_finishes_program(self, control_unit):
+    def test_cpu_fu_guest_exit_propagates_system_exit(self, control_unit):
         control_unit.current_fu = "cpu"
         control_unit.finished = False
-        control_unit.syscall.syscall.return_value = SyscallSignal.EXIT
+        control_unit.syscall.syscall.side_effect = SystemExit(42)
 
-        control_unit._execute("syscall")
+        with pytest.raises(SystemExit) as exc_info:
+            control_unit._execute("syscall")
 
-        assert control_unit.finished is True
+        assert exc_info.value.code == 42
+        assert control_unit.finished is False
 
     @pytest.mark.parametrize("return_value", [-1, 0, 1])
     def test_cpu_fu_handler_results_do_not_change_control_flow(

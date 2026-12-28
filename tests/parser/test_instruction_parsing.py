@@ -852,6 +852,35 @@ class TestSolveMemoryOperand:
         with pytest.raises(SyntaxError):
             parser._solve_memory_operand("[rax+notareg*4]")
 
+    @pytest.mark.parametrize("scale", [1, 2, 4, 8])
+    def test_valid_scales(self, parser, fake_registers, scale):
+        fake_registers.values["rbx"] = 3
+        assert parser._solve_memory_operand(f"[rbx*{scale}]") == 3 * scale
+
+    @pytest.mark.parametrize("scale", [0, 3, 5, 16, -2])
+    def test_invalid_scales_raise_syntax_error(self, parser, fake_registers, scale):
+        fake_registers.values["rbx"] = 3
+        with pytest.raises(SyntaxError):
+            parser._solve_memory_operand(f"[rbx*{scale}]")
+
+    def test_non_numeric_scale_raises_syntax_error(self, parser, fake_registers):
+        fake_registers.values["rbx"] = 3
+        with pytest.raises(SyntaxError):
+            parser._solve_memory_operand("[rbx*rbx]")
+
+    def test_multiple_scale_operators_raise_syntax_error(self, parser, fake_registers):
+        fake_registers.values["rbx"] = 3
+        with pytest.raises(SyntaxError):
+            parser._solve_memory_operand("[rbx*rbx*2]")
+
+    def test_fpu_register_in_scaled_index_raises_syntax_error(self, parser):
+        with pytest.raises(SyntaxError):
+            parser._solve_memory_operand("[rax+xmm0*2]")
+
+    def test_invalid_scale_rejected_through_solve_operands(self, parser):
+        with pytest.raises(SyntaxError):
+            parser.solve_operands(["", "", "8", "[rax*3]"])
+
 
 class TestParseNumericLiteral:
     @pytest.mark.parametrize(

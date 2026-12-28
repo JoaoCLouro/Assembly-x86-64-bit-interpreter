@@ -533,20 +533,39 @@ class Instruction_Parser:
             term = token.lstrip("+-")
 
             if "*" in term:
-                reg, scale = term.split("*")
+                parts = term.split("*")
+                if len(parts) != 2:
+                    raise SyntaxError(
+                        f"INVALID MEMORY ADDRESSING '{operand}' AT LINE {self.rip}!"
+                    )
+                reg, scale_str = parts
+                if not self.is_general_purpose_register(reg):
+                    raise SyntaxError(
+                        f"INVALID REGISTER NAME {reg} AT LINE {self.rip}!"
+                    )
                 try:
-                    value = self.registers.read_reg(reg) * int(scale)
+                    scale = self._parse_numeric_literal(scale_str)
+                except ValueError:
+                    raise SyntaxError(
+                        f"INVALID SCALE '{scale_str}' AT LINE {self.rip}!"
+                    )
+                if scale not in (1, 2, 4, 8):
+                    raise SyntaxError(f"INVALID SCALE {scale} AT LINE {self.rip}!")
+                try:
+                    value = self.registers.read_reg(reg) * scale
                 except (KeyError, ValueError):
                     raise SyntaxError(
                         f"INVALID REGISTER NAME {reg} AT LINE {self.rip}!"
                     )
-            elif self.is_register(term):
+            elif self.is_general_purpose_register(term):
                 try:
                     value = self.registers.read_reg(term)
                 except (KeyError, ValueError):
                     raise SyntaxError(
                         f"INVALID REGISTER NAME {term} AT LINE {self.rip}!"
                     )
+            elif self.is_register(term):
+                raise SyntaxError(f"INVALID REGISTER NAME {term} AT LINE {self.rip}!")
             elif self.is_number(term):
                 value = self._parse_numeric_literal(term)
             elif self.is_label(term):

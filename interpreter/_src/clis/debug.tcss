@@ -2,6 +2,10 @@ Screen {
     layout: horizontal;
     background: $background;
     color: $text;
+    scrollbar-background: $background;
+    scrollbar-background-hover: $background;
+    scrollbar-background-active: $background;
+    scrollbar-corner-color: $background;
 }
 
 /* Left Panel: Program Source */
@@ -16,6 +20,10 @@ Screen {
     overflow-y: scroll;
     overflow-x: auto;
     padding-left: 0;
+    scrollbar-background: $surface;
+    scrollbar-background-hover: $surface;
+    scrollbar-background-active: $surface;
+    scrollbar-corner-color: $surface;
 }
 
 .program Static {
@@ -38,6 +46,10 @@ Screen {
     padding: 1 2;
     overflow-y: scroll;
     overflow-x: auto;
+    scrollbar-background: $surface-darken-1;
+    scrollbar-background-hover: $surface-darken-1;
+    scrollbar-background-active: $surface-darken-1;
+    scrollbar-corner-color: $surface-darken-1;
 }
 
 .help_text {
@@ -51,12 +63,20 @@ Screen {
     border-title-color: $secondary-lighten-2;
     border-title-style: bold;
     background: $surface-darken-1;
+    scrollbar-background: $surface-darken-1;
+    scrollbar-background-hover: $surface-darken-1;
+    scrollbar-background-active: $surface-darken-1;
+    scrollbar-corner-color: $surface-darken-1;
 }
 
 .debug_output {
     padding: 1 2;
     background: transparent;
     color: $text-muted;
+    scrollbar-background: $surface-darken-1;
+    scrollbar-background-hover: $surface-darken-1;
+    scrollbar-background-active: $surface-darken-1;
+    scrollbar-corner-color: $surface-darken-1;
 }
 
 #debug_input {
@@ -91,6 +111,10 @@ Screen {
     padding: 1 2;
     overflow-y: auto;
     overflow-x: auto;
+    scrollbar-background: $surface;
+    scrollbar-background-hover: $surface;
+    scrollbar-background-active: $surface;
+    scrollbar-corner-color: $surface;
 }
 
 .terminal_wrapper {
@@ -100,12 +124,20 @@ Screen {
     border-title-color: $error-lighten-2;
     border-title-style: bold;
     background: $surface-darken-1;
+    scrollbar-background: $surface-darken-1;
+    scrollbar-background-hover: $surface-darken-1;
+    scrollbar-background-active: $surface-darken-1;
+    scrollbar-corner-color: $surface-darken-1;
 }
 
 .program_terminal {
     padding: 1 1;
     background: transparent;
     color: $text;
+    scrollbar-background: $surface-darken-1;
+    scrollbar-background-hover: $surface-darken-1;
+    scrollbar-background-active: $surface-darken-1;
+    scrollbar-corner-color: $surface-darken-1;
 }
 
 ScrollBar {
@@ -147,6 +179,21 @@ Screen.light .program_terminal {
     background: #e1e1e1;
     color: #1e1e1e;
 }
+
+Screen.light .program,
+Screen.light .registers,
+Screen.light .stack_wrapper,
+Screen.light .help_wrapper,
+Screen.light .debug_wrapper,
+Screen.light .debug_output,
+Screen.light .terminal_wrapper,
+Screen.light .program_terminal {
+    scrollbar-background: #e1e1e1;
+    scrollbar-background-hover: #e1e1e1;
+    scrollbar-background-active: #e1e1e1;
+    scrollbar-corner-color: #e1e1e1;
+}
+
 .middle_row {
     width: 100%;
     height: 1fr;
@@ -163,6 +210,10 @@ Screen.light .program_terminal {
     overflow: auto;
     border: round #a855f7;
     padding: 0 1;
+    scrollbar-background: $background;
+    scrollbar-background-hover: $background;
+    scrollbar-background-active: $background;
+    scrollbar-corner-color: $background;
 }
 
 .stack_wrapper Static {
@@ -382,15 +433,33 @@ Screen.light.mono .stack_wrapper Static {
     color: #1e1e22;
 }
 
-Screen.light.mono .help_text,
+Screen.light.mono .help_text {
+    background: #ededf0;
+    color: #4f4f59;
+}
+
 Screen.light.mono .debug_output {
     background: #ededf0;
     color: #4f4f59;
+    scrollbar-background: #ededf0;
+    scrollbar-background-hover: #ededf0;
+    scrollbar-background-active: #ededf0;
+    scrollbar-color: #c4c4cc;
+    scrollbar-color-hover: #9a9aa4;
+    scrollbar-color-active: #63636e;
+    scrollbar-corner-color: #ededf0;
 }
 
 Screen.light.mono .program_terminal {
     background: #ededf0;
     color: #1e1e22;
+    scrollbar-background: #ededf0;
+    scrollbar-background-hover: #ededf0;
+    scrollbar-background-active: #ededf0;
+    scrollbar-color: #c4c4cc;
+    scrollbar-color-hover: #9a9aa4;
+    scrollbar-color-active: #63636e;
+    scrollbar-corner-color: #ededf0;
 }
 
 Screen.light.mono ScrollBar {

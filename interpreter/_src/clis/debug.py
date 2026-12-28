@@ -131,8 +131,9 @@ class DebugCLI(App[None]):
     # Other UI/syntax colors are XOR-masked to their exact RGB opposites (color ^ 0xFFFFFF).
     LABEL_STYLE_DARK: ClassVar[str] = "bold #a0a0a0"
     LABEL_STYLE_LIGHT: ClassVar[str] = _invert_style(LABEL_STYLE_DARK)
+    # Keep instructions green in light mode instead of inverting to muted purple (#673c86).
     INSTRUCTION_STYLE_DARK: ClassVar[str] = "bold #98c379"
-    INSTRUCTION_STYLE_LIGHT: ClassVar[str] = _invert_style(INSTRUCTION_STYLE_DARK)
+    INSTRUCTION_STYLE_LIGHT: ClassVar[str] = "bold #177227"
 
     @property
     def _arrow_style(self) -> str:

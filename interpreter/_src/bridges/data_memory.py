@@ -56,8 +56,8 @@ class Data_Memory:
 
         # Setup C types as usable types in python
         # Matches execution/include/memory_eng.h:
-        #   int write_mem(Table*, uint64_t v_addr, uint8_t *data, uint8_t size, uint8_t create_page)
-        #   int read_mem(Table*, uint64_t v_addr, uint8_t *result, uint8_t size)
+        #   int write_mem(Table*, uint64_t v_addr, uint8_t *data, size_t size, uint8_t create_page)
+        #   int read_mem(Table*, uint64_t v_addr, uint8_t *result, size_t size)
         self.lib.table_init.restype = ctypes.c_void_p
         self.lib.free_table.argtypes = [ctypes.c_void_p]
         self.lib.write_mem.argtypes = [
@@ -66,7 +66,7 @@ class Data_Memory:
             ctypes.POINTER(
                 ctypes.c_uint8
             ),  # data buffer (was mistakenly a bare c_uint8)
-            ctypes.c_uint8,  # size
+            ctypes.c_size_t,  # size
             ctypes.c_uint8,  # create_page
         ]
         self.lib.write_mem.restype = ctypes.c_int
@@ -74,7 +74,7 @@ class Data_Memory:
             ctypes.c_void_p,
             ctypes.c_uint64,
             ctypes.POINTER(ctypes.c_uint8),  # result buffer
-            ctypes.c_uint8,  # size
+            ctypes.c_size_t,  # size
         ]
         self.lib.read_mem.restype = ctypes.c_int
 
@@ -109,12 +109,15 @@ class Data_Memory:
         :rtype: bytes
         :raises MemoryError: If the read operation fails (e.g., due to a segmentation fault)
         """
+        if size < 0:
+            raise ValueError(f"size must be non-negative, got {size}")
+
         # Python types to C types conversions and buffer allocation
         buffer = (ctypes.c_uint8 * size)()  # Create a buffer to hold the read bytes
         c_addr: ctypes.c_uint64 = ctypes.c_uint64(addr)  # Convert address to C type
-        c_size: ctypes.c_uint8 = ctypes.c_uint8(
+        c_size: ctypes.c_size_t = ctypes.c_size_t(
             size
-        )  # Convert size to C type (uint8_t per memory_eng.h)
+        )  # Convert size to C type (size_t per memory_eng.h)
 
         if (
             self.lib.read_mem(self.table, c_addr, buffer, c_size) == 1
@@ -143,6 +146,9 @@ class Data_Memory:
         :raises ValueError: If the length of 'data' does not match 'size'
         :raises MemoryError: If the write operation encounters an unmapped address (Segmentation Fault
         """
+        if size < 0:
+            raise ValueError(f"size must be non-negative, got {size}")
+
         # Verify data correctness
         data = self.get_valid_data(data, size)
 
@@ -151,9 +157,9 @@ class Data_Memory:
             data
         )  # Convert data to a C array
         c_addr: ctypes.c_uint64 = ctypes.c_uint64(addr)  # Convert address to C type
-        c_size: ctypes.c_uint8 = ctypes.c_uint8(
+        c_size: ctypes.c_size_t = ctypes.c_size_t(
             size
-        )  # Convert size to C type (uint8_t per memory_eng.h)
+        )  # Convert size to C type (size_t per memory_eng.h)
 
         if (
             self.lib.write_mem(

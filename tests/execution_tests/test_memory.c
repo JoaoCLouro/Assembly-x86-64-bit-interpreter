@@ -190,6 +190,25 @@ TEST(test_page_boundary_crossing) {
     free_table(t);
 }
 
+// 12. Block larger than uint8_t can represent (>255 bytes)
+TEST(test_large_block_roundtrip_over_255_bytes) {
+    Table *t = table_init();
+    ASSERT(t != NULL);
+
+    uint8_t src[300];
+    for (size_t i = 0; i < sizeof(src); i++) {
+        src[i] = (uint8_t)(i % 256);
+    }
+
+    ASSERT(write_mem(t, 0x8000, src, sizeof(src), 1) == 0);
+
+    uint8_t dst[300] = {0};
+    ASSERT(read_mem(t, 0x8000, dst, sizeof(dst)) == 0);
+    ASSERT(memcmp(src, dst, sizeof(src)) == 0);
+
+    free_table(t);
+}
+
 // -----------------------------------------------------------------------
 // Entry point
 // -----------------------------------------------------------------------
@@ -208,6 +227,7 @@ int main(void) {
     RUN(test_read_unmapped_address_fails);
     RUN(test_large_address_roundtrip);
     RUN(test_page_boundary_crossing);
+    RUN(test_large_block_roundtrip_over_255_bytes);
 
     printf("\n%d / %d tests passed.\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;

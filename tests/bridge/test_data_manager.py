@@ -112,6 +112,49 @@ class TestReadWriteBytes:
             mem.write_bytes(0x1000, b"\x01\x02\x03\x04\x05", 4)
         mem.lib.write_mem.assert_not_called()
 
+    def test_read_bytes_rejects_negative_size(self, mem):
+        with pytest.raises(ValueError):
+            mem.read_bytes(0x1000, -1)
+        mem.lib.read_mem.assert_not_called()
+
+    def test_write_bytes_rejects_negative_size(self, mem):
+        with pytest.raises(ValueError):
+            mem.write_bytes(0x1000, b"", -1)
+        mem.lib.write_mem.assert_not_called()
+
+    @pytest.mark.parametrize("size", [256, 300, 4097])
+    def test_large_sizes_are_not_truncated_to_uint8(self, mem, size):
+        payload = bytes(i % 256 for i in range(size))
+
+        def as_int(value):
+            return value.value if hasattr(value, "value") else int(value)
+
+        def fake_read_mem(table, addr, buffer, passed_size):
+            assert as_int(passed_size) == size
+            for i, b in enumerate(payload):
+                buffer[i] = b
+            return 0
+
+        mem.lib.read_mem.side_effect = fake_read_mem
+        assert mem.read_bytes(0x1000, size) == payload
+
+        mem.write_bytes(0x1000, payload, size)
+        args = mem.lib.write_mem.call_args[0]
+        assert bytes(args[2]) == payload
+        assert as_int(args[3]) == size
+
+    @pytest.mark.skipif(not os.path.exists(LIBMMU_PATH), reason="libmmu.so not built")
+    @pytest.mark.parametrize("size", [256, 300, 5000])
+    def test_real_lib_large_read_write_round_trip(self, size):
+        real_mem = Data_Memory(registers=MagicMock(spec=Registers_Interface))
+        try:
+            addr = 0x500000
+            data = bytes(i % 256 for i in range(size))
+            real_mem.write_bytes(addr, data, size)
+            assert real_mem.read_bytes(addr, size) == data
+        finally:
+            real_mem.clean()
+
     def test_write_bytes_segfault_raises(self, mem):
         mem.lib.write_mem.return_value = 1
         with pytest.raises(MemoryError):

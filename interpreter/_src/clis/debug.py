@@ -295,9 +295,7 @@ class DebugCLI(App[None]):
         if tokens[:2] == ["no", "help"] or tokens[0] in ("nohelp", "nh"):
             extra = tokens[2:] if tokens[:2] == ["no", "help"] else tokens[1:]
             if extra:
-                msg = "'no help' takes no arguments."
-                self._write_log("plain", msg, output_log)
-                self._write_terminal("error", msg, terminal_log)
+                self._write_log("plain", "'no help' takes no arguments.", output_log)
             else:
                 self._set_help_visible(False, output_log)
             return
@@ -305,9 +303,7 @@ class DebugCLI(App[None]):
         if tokens[:2] == ["no", "stack"] or tokens[0] in ("nostack", "nst"):
             extra = tokens[2:] if tokens[:2] == ["no", "stack"] else tokens[1:]
             if extra:
-                msg = "'no stack' takes no arguments."
-                self._write_log("plain", msg, output_log)
-                self._write_terminal("error", msg, terminal_log)
+                self._write_log("plain", "'no stack' takes no arguments.", output_log)
             else:
                 self._set_stack_visible(False, output_log)
             return
@@ -320,29 +316,23 @@ class DebugCLI(App[None]):
             elif len(tokens) == 2 and tokens[1] in ("hide", "off"):
                 self._set_stack_visible(False, output_log)
             else:
-                msg = "Usage: stack [show|hide]"
-                self._write_log("plain", msg, output_log)
-                self._write_terminal("error", msg, terminal_log)
+                self._write_log("plain", "Usage: stack [show|hide]", output_log)
             return
 
         if tokens[0] in ("light", "dark"):
             if len(tokens) > 1:
-                msg = "Usage: theme [light|dark]"
-                self._write_log("plain", msg, output_log)
-                self._write_terminal("error", msg, terminal_log)
+                self._write_log("plain", "Usage: theme [light|dark]", output_log)
             else:
-                self._set_theme(tokens[0], output_log, terminal_log)
+                self._set_theme(tokens[0], output_log)
             return
 
         if tokens[0] == "theme":
             if len(tokens) == 1:
-                self._set_theme("toggle", output_log, terminal_log)
+                self._set_theme("toggle", output_log)
             elif len(tokens) == 2:
-                self._set_theme(tokens[1], output_log, terminal_log)
+                self._set_theme(tokens[1], output_log)
             else:
-                msg = "Usage: theme [light|dark]"
-                self._write_log("plain", msg, output_log)
-                self._write_terminal("error", msg, terminal_log)
+                self._write_log("plain", "Usage: theme [light|dark]", output_log)
             return
 
         try:
@@ -387,9 +377,6 @@ class DebugCLI(App[None]):
             stdout_text = result.output.removesuffix("\n")
             self._write_terminal("stdout", stdout_text, terminal_log)
 
-        if not result.ok and result.lines:
-            self._write_terminal("error", "\n".join(result.lines), terminal_log)
-
         self.update_panels()
 
         if result.quit:
@@ -401,27 +388,13 @@ class DebugCLI(App[None]):
             StopReason.EXITED,
             StopReason.FAULT,
         ):
-            is_error_stop = result.stop.reason is StopReason.FAULT or (
-                result.stop.reason is StopReason.EXITED and result.stop.exit_code != 0
-            )
-            if result.lines:
-                self._write_terminal(
-                    "error" if is_error_stop else "status",
-                    "\n".join(result.lines),
-                    terminal_log,
-                )
             self._write_log(
                 "error",
                 f"\nExecution stopped: {result.stop.reason.value}",
                 output_log,
             )
 
-    def _set_theme(
-        self,
-        mode: str,
-        output_log: RichLog,
-        terminal_log: RichLog | None = None,
-    ) -> None:
+    def _set_theme(self, mode: str, output_log: RichLog) -> None:
         if mode == "toggle":
             target = "textual-dark" if self._light_mode else "textual-light"
         elif mode == "light":
@@ -429,9 +402,7 @@ class DebugCLI(App[None]):
         elif mode == "dark":
             target = "textual-dark"
         else:
-            msg = "Usage: theme [light|dark]"
-            self._write_log("plain", msg, output_log)
-            self._write_terminal("error", msg, terminal_log)
+            self._write_log("plain", "Usage: theme [light|dark]", output_log)
             return
 
         label = "light" if target == "textual-light" else "dark"

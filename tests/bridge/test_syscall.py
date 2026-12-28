@@ -194,6 +194,16 @@ class TestRead:
         assert result == 0
         mock_memory.write_bytes.assert_not_called()
 
+    @pytest.mark.parametrize("size", [-1, Syscall.MAX_IO_SIZE + 1, 10**12])
+    def test_read_rejects_invalid_sizes_without_allocating(
+        self, syscall, mock_memory, size
+    ):
+        result = syscall.read(fd=0, addr=0x1000, size=size)
+
+        assert result == -1
+        syscall.lib.sys_read.assert_not_called()
+        mock_memory.write_bytes.assert_not_called()
+
     def test_read_short_count_pads_remaining_bytes_with_zero(
         self, syscall, mock_memory
     ):
@@ -242,6 +252,16 @@ class TestWrite:
         result = syscall.write(fd=99, addr=0x2000, size=1)
 
         assert result == -1
+
+    @pytest.mark.parametrize("size", [-1, Syscall.MAX_IO_SIZE + 1, 10**12])
+    def test_write_rejects_invalid_sizes_without_reading_memory(
+        self, syscall, mock_memory, size
+    ):
+        result = syscall.write(fd=1, addr=0x2000, size=size)
+
+        assert result == -1
+        mock_memory.read_bytes.assert_not_called()
+        syscall.lib.sys_write.assert_not_called()
 
 
 # ---------------------------------------------------------------------------
@@ -389,6 +409,16 @@ class TestGetrandom:
         result = syscall.getrandom(addr=0x4000, size=8)
 
         assert result == 0
+        mock_memory.write_bytes.assert_not_called()
+
+    @pytest.mark.parametrize("size", [-1, Syscall.MAX_IO_SIZE + 1, 10**12])
+    def test_getrandom_rejects_invalid_sizes_without_allocating(
+        self, syscall, mock_memory, size
+    ):
+        result = syscall.getrandom(addr=0x4000, size=size)
+
+        assert result == -1
+        syscall.lib.sys_getrandom.assert_not_called()
         mock_memory.write_bytes.assert_not_called()
 
 

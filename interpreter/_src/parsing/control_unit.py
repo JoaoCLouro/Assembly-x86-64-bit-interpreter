@@ -136,6 +136,7 @@ class Control_Unit:
         ExitCode on interpreter errors, or the guest's exit syscall status).
         """
         self.rip += 1
+        exit_code: ExitCode = ExitCode.SUCCESS
         # Improve this loop to enable debugging features
         while not self.finished:
             try:
@@ -143,6 +144,7 @@ class Control_Unit:
             except CPUException as e:  # Debugging Exception
                 print(f"CPU Exception: {e} at line {self.rip + 1}.")
                 self.finished = True
+                exit_code = ExitCode.IRRECOVERABLE_ERROR
             except CPUExit as e:
                 print(f"Exit due to {e} at line {self.rip + 1}.")
                 return e.code
@@ -153,7 +155,7 @@ class Control_Unit:
                 if isinstance(e.code, ExitCode):
                     print(f"Exit due to {e} at line {self.rip + 1}.")
                 return e.code  # type: ignore
-        return ExitCode.SUCCESS
+        return exit_code
 
     def get_state(self, section: str, num_rep: int = 16) -> dict[str, int | str]:
         """

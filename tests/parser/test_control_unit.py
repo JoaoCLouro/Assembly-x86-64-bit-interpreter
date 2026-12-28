@@ -23,7 +23,7 @@ import pytest
 from _pytest.monkeypatch import MonkeyPatch
 
 from interpreter._src.parsing import control_unit as cu_module
-from interpreter._src.parsing.control_unit import Control_Unit, CPUException
+from interpreter._src.parsing.control_unit import Control_Unit, CPUException, CPUExit
 from interpreter._src.parsing.instruction_parser import Operand
 from interpreter.exit_codes import ExitCode
 
@@ -232,7 +232,7 @@ class TestFetch:
         control_unit.text_section = [[]]
         control_unit.rip = 0
 
-        with pytest.raises(SystemExit) as exc_info:
+        with pytest.raises(CPUExit) as exc_info:
             control_unit._fetch()
 
         assert exc_info.value.code == ExitCode.SOFTWARE_ERROR
@@ -254,7 +254,7 @@ class TestFetch:
         control_unit.op1.set("rax", 1, 0, 8)
         control_unit.op2.clear()  # only 1 valid operand, expected 2
 
-        with pytest.raises(SystemExit) as exc_info:
+        with pytest.raises(CPUExit) as exc_info:
             control_unit._fetch()
 
         assert exc_info.value.code == ExitCode.INVALID_INSTRUCTION_SYNTAX
@@ -268,7 +268,7 @@ class TestFetch:
         control_unit.rip = 0
         control_unit.instruction_parser.parse.side_effect = SyntaxError("bad syntax")
 
-        with pytest.raises(SystemExit) as exc_info:
+        with pytest.raises(CPUExit) as exc_info:
             control_unit._fetch()
 
         assert exc_info.value.code == ExitCode.INVALID_INSTRUCTION_SYNTAX
@@ -279,7 +279,7 @@ class TestFetch:
         control_unit.rip = 0
         control_unit.instruction_parser.parse.side_effect = ValueError("bad value")
 
-        with pytest.raises(SystemExit) as exc_info:
+        with pytest.raises(CPUExit) as exc_info:
             control_unit._fetch()
 
         assert exc_info.value.code == ExitCode.INVALID_INSTRUCTION_SYNTAX
@@ -303,7 +303,7 @@ class TestExecute:
         control_unit.current_fu = "cpu"
         control_unit.syscall.syscall.return_value = -1
 
-        with pytest.raises(SystemExit) as exc_info:
+        with pytest.raises(CPUExit) as exc_info:
             control_unit._execute("syscall")
 
         assert exc_info.value.code == ExitCode.INVALID_SYSCALL
@@ -365,7 +365,7 @@ class TestExecute:
         control_unit.current_fu = "alu"
         control_unit.alu.execute.side_effect = RuntimeError("bad op")
 
-        with pytest.raises(SystemExit) as exc_info:
+        with pytest.raises(CPUExit) as exc_info:
             control_unit._execute("add")
 
         assert exc_info.value.code == ExitCode.INVALID_INSTRUCTION_SYNTAX
@@ -395,7 +395,7 @@ class TestStep:
         control_unit.text_section = []
         control_unit.rip = 0
 
-        with pytest.raises(SystemExit) as exc_info:
+        with pytest.raises(CPUExit) as exc_info:
             control_unit._step()
 
         assert exc_info.value.code == ExitCode.NO_EXIT_FOUND
@@ -422,7 +422,7 @@ class TestStep:
         control_unit.text_section = [["totally_bogus"]]
         control_unit.rip = 0
 
-        with pytest.raises(SystemExit) as exc_info:
+        with pytest.raises(CPUExit) as exc_info:
             control_unit._step()
 
         assert exc_info.value.code == ExitCode.INVALID_OR_UNSUPPORTED_INSTRUCTION
@@ -481,6 +481,36 @@ class TestRun:
 
         assert control_unit.finished is True
         assert "CPU Exception" in capsys.readouterr().out
+
+    def test_run_returns_internal_exit_raised_as_cpu_exit(
+        self,
+        control_unit: Control_Unit,
+        monkeypatch: MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ):
+        control_unit.rip = -1
+        control_unit.registers.read_trap_flag.return_value = 0
+
+        def raising_step(self):
+            raise CPUExit(ExitCode.INVALID_SYSCALL)
+
+        monkeypatch.setattr(type(control_unit), "_step", raising_step)
+
+        assert control_unit.run() == ExitCode.INVALID_SYSCALL
+        assert "Exit due to" in capsys.readouterr().out
+
+    def test_internal_exit_is_not_a_system_exit(
+        self, control_unit: Control_Unit, instructions_patch
+    ):
+        instructions_patch({})
+        control_unit.text_section = [[]]
+        control_unit.rip = 0
+
+        assert not issubclass(CPUExit, SystemExit)
+        with pytest.raises(CPUExit) as exc_info:
+            control_unit._fetch()
+
+        assert exc_info.value.code == ExitCode.SOFTWARE_ERROR
 
 
 # ---------------------------------------------------------------------------

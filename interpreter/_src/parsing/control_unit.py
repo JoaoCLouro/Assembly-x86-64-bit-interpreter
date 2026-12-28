@@ -1,5 +1,4 @@
 import os
-import sys
 import threading
 
 from interpreter.exit_codes import ExitCode
@@ -27,6 +26,20 @@ class CPUException(Exception):
 
     def __init__(self, message: str):
         super().__init__(message)
+
+
+class CPUExit(Exception):
+    """Raised when the simulated CPU terminates with an internal ExitCode.
+
+    Library methods raise this instead of calling sys.exit(), so embedders
+    and tests can handle termination with normal exception handling rather
+    than having the host Python process exit. Control_Unit.run() catches it
+    and returns the code.
+    """
+
+    def __init__(self, code: ExitCode):
+        super().__init__(code)
+        self.code: ExitCode = code
 
 
 _count = os.cpu_count()
@@ -117,9 +130,10 @@ class Control_Unit:
     # Callable methods
     # ------------------
 
-    def run(self) -> ExitCode:
+    def run(self) -> int:
         """
-        Runs the interpreter
+        Runs the interpreter and returns its exit status (an internal
+        ExitCode on interpreter errors, or the guest's exit syscall status).
         """
         self.rip += 1
         # Improve this loop to enable debugging features
@@ -129,8 +143,15 @@ class Control_Unit:
             except CPUException as e:  # Debugging Exception
                 print(f"CPU Exception: {e} at line {self.rip + 1}.")
                 self.finished = True
-            except SystemExit as e:
+            except CPUExit as e:
                 print(f"Exit due to {e} at line {self.rip + 1}.")
+                return e.code
+            except SystemExit as e:
+                # Guest exits carry the process status as a plain int and
+                # should not pollute the program's stdout; internal exits
+                # carry an ExitCode enum and are reported here.
+                if isinstance(e.code, ExitCode):
+                    print(f"Exit due to {e} at line {self.rip + 1}.")
                 return e.code  # type: ignore
         return ExitCode.SUCCESS
 
@@ -191,11 +212,11 @@ class Control_Unit:
                 print(
                     "NO VALID EXIT WAS VALID TO THE PROGRAM.\n Forcing program's exit..."
                 )
-                sys.exit(ExitCode.NO_EXIT_FOUND)
+                raise CPUExit(ExitCode.NO_EXIT_FOUND)
             self.rip += 1
         except ValueError as e:
             print(e)
-            sys.exit(ExitCode.INVALID_OR_UNSUPPORTED_INSTRUCTION)
+            raise CPUExit(ExitCode.INVALID_OR_UNSUPPORTED_INSTRUCTION)
 
     # -------------------------------
     # Main Logic Implementation
@@ -215,7 +236,7 @@ class Control_Unit:
 
         # Means parsing failed to filter out empty lines and potentially comments too
         if not line:
-            sys.exit(ExitCode.SOFTWARE_ERROR)
+            raise CPUExit(ExitCode.SOFTWARE_ERROR)
 
         # Verifies if the line is a label declaration and skips it if so
         if len(line) == 1 and line[0].strip(":") in self.labels:
@@ -230,10 +251,10 @@ class Control_Unit:
                 self.instruction_parser.parse()
             except SyntaxError as e:
                 print(e)
-                sys.exit(ExitCode.INVALID_INSTRUCTION_SYNTAX)
+                raise CPUExit(ExitCode.INVALID_INSTRUCTION_SYNTAX)
             except ValueError as e:
                 print(e)
-                sys.exit(ExitCode.INVALID_INSTRUCTION_SYNTAX)
+                raise CPUExit(ExitCode.INVALID_INSTRUCTION_SYNTAX)
 
             # Verifies if the number of operands registered are compatible with the instructions documentation in the valid_instructions json file
             if self._valid_operand_count():
@@ -245,7 +266,7 @@ class Control_Unit:
                 print(
                     f"INVALID OPERAND COUNT FOR INSTRUCTION AT LINE {self.rip}. Exiting program..."
                 )
-                sys.exit(ExitCode.INVALID_INSTRUCTION_SYNTAX)
+                raise CPUExit(ExitCode.INVALID_INSTRUCTION_SYNTAX)
 
         # If the instruction wasn't found, raise an exception
         else:
@@ -263,7 +284,7 @@ class Control_Unit:
             # cpu should always just refer to the syscall operation
             error_code = self.syscall.syscall()
             if error_code == -1:
-                sys.exit(ExitCode.INVALID_SYSCALL)
+                raise CPUExit(ExitCode.INVALID_SYSCALL)
             elif error_code == 1:
                 self.finished = True
         else:
@@ -275,11 +296,11 @@ class Control_Unit:
                 ret = current_fu.execute()  # type: ignore ONLY FOR JUMPS, CALL'S AND RET
                 self.rip = ret if ret != None else self.rip
             except RuntimeError:
-                sys.exit(ExitCode.INVALID_INSTRUCTION_SYNTAX)
+                raise CPUExit(ExitCode.INVALID_INSTRUCTION_SYNTAX)
             except ZeroDivisionError:
-                sys.exit(ExitCode.BY_0_DIVISION_ERROR)
+                raise CPUExit(ExitCode.BY_0_DIVISION_ERROR)
             except NameError:
-                sys.exit(ExitCode.INVALID_OR_UNSUPPORTED_INSTRUCTION)
+                raise CPUExit(ExitCode.INVALID_OR_UNSUPPORTED_INSTRUCTION)
 
     # ----------------------------------------
     # Execution Helpers

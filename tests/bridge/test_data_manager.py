@@ -102,17 +102,15 @@ class TestReadWriteBytes:
         with pytest.raises(MemoryError):
             mem.read_bytes(0x1000, 4)
 
-    def test_write_bytes_pads_short_data(self, mem):
-        mem.write_bytes(0x1000, b"\x01\x02", 4)
-        args = mem.lib.write_mem.call_args[0]
-        c_data = args[2]
-        assert bytes(c_data) == b"\x01\x02\x00\x00"
+    def test_write_bytes_rejects_short_data(self, mem):
+        with pytest.raises(ValueError, match="expected 4 bytes, got 2"):
+            mem.write_bytes(0x1000, b"\x01\x02", 4)
+        mem.lib.write_mem.assert_not_called()
 
-    def test_write_bytes_truncates_long_data(self, mem):
-        mem.write_bytes(0x1000, b"\x01\x02\x03\x04\x05", 4)
-        args = mem.lib.write_mem.call_args[0]
-        c_data = args[2]
-        assert bytes(c_data) == b"\x01\x02\x03\x04"
+    def test_write_bytes_rejects_long_data(self, mem):
+        with pytest.raises(ValueError, match="expected 4 bytes, got 5"):
+            mem.write_bytes(0x1000, b"\x01\x02\x03\x04\x05", 4)
+        mem.lib.write_mem.assert_not_called()
 
     def test_write_bytes_segfault_raises(self, mem):
         mem.lib.write_mem.return_value = 1
@@ -138,11 +136,16 @@ class TestDataHelpers:
         assert mem.valid_data_length(b"\x01\x02", 2) is True
         assert mem.valid_data_length(b"\x01\x02", 4) is False
 
-    def test_get_valid_data_pads(self, mem):
-        assert mem.get_valid_data(b"\x01", 4) == b"\x01\x00\x00\x00"
+    def test_get_valid_data_rejects_short(self, mem):
+        with pytest.raises(ValueError, match="expected 4 bytes, got 1"):
+            mem.get_valid_data(b"\x01", 4)
 
-    def test_get_valid_data_truncates(self, mem):
-        assert mem.get_valid_data(b"\x01\x02\x03\x04\x05", 4) == b"\x01\x02\x03\x04"
+    def test_get_valid_data_rejects_long(self, mem):
+        with pytest.raises(ValueError, match="expected 4 bytes, got 5"):
+            mem.get_valid_data(b"\x01\x02\x03\x04\x05", 4)
+
+    def test_get_valid_data_accepts_exact_length(self, mem):
+        assert mem.get_valid_data(b"\x01\x02\x03\x04", 4) == b"\x01\x02\x03\x04"
 
 
 # ---------------------------------------------------------------------------

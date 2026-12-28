@@ -12,7 +12,8 @@ class Interpreter_x86:
     """
     Class to initialize and run the assembly interpreter.\n
     Requires a file path as a command line argument or user input.
-    Prompts for command line arguments after validating the file path.\n
+    Program arguments are supplied by the caller; an empty/None value means
+    no arguments and never prompts.\n
     Enables state observation after it stops running.
 
     Author: João Carilho Louro
@@ -31,13 +32,12 @@ class Interpreter_x86:
 
         if not file_name:
             file_name = Interpreter_x86._get_file()
-        if not args:
-            args = Interpreter_x86._get_args()
+        program_args: list[str] = list(args) if args is not None else []
 
         Storage.clean_cache()  # Clean cache before starting
 
         self.loader: Segment_Mapper = Segment_Mapper(
-            file_name, len(args) if args else 0, args
+            file_name, len(program_args), program_args
         )
         self.memory = self.loader.memory
         self.register = self.loader.registers
@@ -52,9 +52,11 @@ class Interpreter_x86:
         if self.register:
             self.register.clean()
 
-    def run(self) -> ExitCode:
+    def run(self) -> int:
         """
-        Runs the interpreter and returns the appropriate exit code sent by the interpreter in case of a savable exit code.\n
+        Runs the interpreter and returns its exit status: an internal ExitCode
+        for interpreter/parse errors, or the status passed by the guest to the
+        exit syscall.\n
         If the program fails at segment parsing returns an unrecoverable exit status
         """
         self.state_code = (
@@ -117,13 +119,9 @@ class Interpreter_x86:
         :type num_rep: int
         :return: Mapping of variable/register name to its current signed value
         :rtype: dict[str, int | str]
-        :raises ValueError: If section is not one of the recognized names
+        :raises ValueError: If section is not recognized or numerical_representation is not 2, 8, 10, or 16
         """
-        if numerical_representation not in [2, 8, 10, 16]:
-            print(
-                f"{numerical_representation} not supported as a numerical representation type. Defaulting to 16"
-            )
-            numerical_representation = 16
+        Interpreter_x86._validate_numerical_representation(numerical_representation)
         return self.cpu.get_state(section, numerical_representation)
 
     def to_json(self, path: str, numerical_representation: int = 10) -> str | None:
@@ -141,7 +139,10 @@ class Interpreter_x86:
         :type num_rep: int
         :return: The same `path` that was written to, or None if the export failed (interpreter did not exit successfully, or the parent directory doesn't exist)
         :rtype: str | None
+        :raises ValueError: If numerical_representation is not 2, 8, 10, or 16
         """
+        Interpreter_x86._validate_numerical_representation(numerical_representation)
+
         if self.state_code == ExitCode.IRRECOVERABLE_ERROR:
             print("Interpreter ended on an irrecoverable error! Export invalid")
             return None
@@ -153,12 +154,6 @@ class Interpreter_x86:
             )
             return None
 
-        if numerical_representation not in [2, 8, 10, 16]:
-            print(
-                f"{numerical_representation} not supported as a numerical representation type. Defaulting to 16"
-            )
-            numerical_representation = 16
-
         Interpreter_x86._export_state_to(
             path, self.get_state("all", numerical_representation)
         )
@@ -167,6 +162,13 @@ class Interpreter_x86:
     # ------------------
     # Static Methods
     # ------------------
+
+    @staticmethod
+    def _validate_numerical_representation(value: int) -> None:
+        if value not in (2, 8, 10, 16):
+            raise ValueError(
+                f"UNSUPPORTED NUMERICAL REPRESENTATION '{value}'. Expected one of: 2, 8, 10, 16."
+            )
 
     @staticmethod
     def _get_file() -> str:
@@ -198,20 +200,6 @@ class Interpreter_x86:
             print("File not found. Please try again.\n")
             return False
         return True
-
-    @staticmethod
-    def _get_args() -> list[str] | None:
-        """
-        Get command line arguments from user input.
-
-        :return: List of command line arguments or None
-        :rtype: list[str] | None
-        """
-        user_input: str = input(
-            "Enter command-line arguments separated by spaces (or press Enter for none): "
-        )
-        args: list[str] = user_input.split() if user_input.strip() else []
-        return args if args else None
 
     @staticmethod
     def _export_state_to(path: str, state: dict[str, int | str]) -> None:

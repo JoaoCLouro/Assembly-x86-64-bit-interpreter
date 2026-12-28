@@ -354,7 +354,10 @@ written to the real file descriptor.
 
 ### `open` (2)
 
-Opens a real host file, given a path stored in simulated memory.
+Opens a real host file, given a path stored in simulated memory. Access is
+confined to a sandbox root directory, which defaults to the interpreter
+process's current working directory (configurable via the
+`Syscall(..., open_root=...)` constructor parameter).
 
 | Register | Meaning |
 |----------|---------|
@@ -365,9 +368,11 @@ Opens a real host file, given a path stored in simulated memory.
 
 The path is read one byte at a time from simulated memory starting at the
 given address, stopping at the first NUL byte (capped at 4096 bytes as a
-safety limit against a missing terminator). The resulting real fd is
-returned directly in `rax` and can be used with `read`, `write`, and `close`
-exactly like any other fd.
+safety limit against a missing terminator). Relative paths are resolved
+against the sandbox root. Absolute paths and paths that escape the root via
+`..` or symlinks are rejected with `-1`. The resolved path is passed to the
+C layer, and the resulting real fd is returned in `rax` for use with
+`read`, `write`, and `close`.
 
 ### `close` (3)
 
@@ -398,17 +403,16 @@ to the requested size; only the actually-written bytes are meaningful.
 
 ### `exit` (60)
 
-Terminates the simulator process immediately.
+Terminates the simulated program immediately, surfacing the guest's exit
+status to the caller.
 
 | Register | Meaning |
 |----------|---------|
-| (none)   | No arguments are read |
+| `rdi`    | Exit status (low 8 bits are used, matching POSIX process status) |
+| `rax` (return) | Not written |
 
-Calling this syscall ends the Python process itself via `sys.exit(0)` — it
-does not merely halt the simulated program's execution loop. If the control
-unit needs to keep running afterward (for example, inside a test harness
-processing multiple programs in one session), this is the one syscall that
-cannot currently be "recovered" from; the whole host process ends.
+The status is propagated out of `Control_Unit.run()` / `Interpreter.run()`
+as an integer exit code.
 
 ## Error convention
 

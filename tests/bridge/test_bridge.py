@@ -426,13 +426,13 @@ class TestMemoryCornerCases:
         fake_mem.write_bytes(0x2001, b"\xff\xff", 2)
         assert fake_mem.read_bytes(0x2000, 4) == b"\x01\xff\xff\x04"
 
-    def test_zero_data_gets_padded_to_full_size(self, fake_mem):
-        fake_mem.write_bytes(0x3000, b"", 4)
-        assert fake_mem.read_bytes(0x3000, 4) == b"\x00\x00\x00\x00"
+    def test_short_data_is_rejected(self, fake_mem):
+        with pytest.raises(ValueError, match="expected 4 bytes, got 0"):
+            fake_mem.write_bytes(0x3000, b"", 4)
 
-    def test_oversized_data_gets_truncated_not_rejected(self, fake_mem):
-        fake_mem.write_bytes(0x4000, b"\x01\x02\x03\x04\x05\x06", 2)
-        assert fake_mem.read_bytes(0x4000, 2) == b"\x01\x02"
+    def test_oversized_data_is_rejected(self, fake_mem):
+        with pytest.raises(ValueError, match="expected 2 bytes, got 6"):
+            fake_mem.write_bytes(0x4000, b"\x01\x02\x03\x04\x05\x06", 2)
 
 
 # --- Corner cases: the stack, at its exact boundaries ---

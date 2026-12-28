@@ -6,6 +6,7 @@ real libscl.so, and use unittest.mock.Mock for registers/memory/lib so no
 real ctypes calls, real files, or real host I/O happen during the test run.
 """
 
+import os
 from unittest.mock import Mock
 
 import pytest
@@ -228,29 +229,37 @@ class TestWrite:
 
 
 class TestOpen:
-    def test_open_reads_nul_terminated_path_from_memory(self, syscall, mock_memory):
-        path = b"/tmp/test.txt"
-        for i, b in enumerate(path + b"\x00"):
+    def _write_path(self, mock_memory, raw: bytes) -> None:
+        for i, b in enumerate(raw):
             mock_memory.write_bytes(0x3000 + i, bytes([b]), 1)
+
+    def test_open_reads_nul_terminated_path_from_memory(
+        self, syscall, mock_memory, tmp_path
+    ):
+        syscall.open_root = str(tmp_path)
+        path = b"test.txt"
+        self._write_path(mock_memory, path + b"\x00")
         syscall.lib.sys_open.return_value = 3
 
         result = syscall.open(path_addr=0x3000, flags=0, mode=0)
 
         assert result == 3
         called_path = syscall.lib.sys_open.call_args[0][0]
-        assert called_path == path
+        assert called_path == os.fsencode(str(tmp_path / "test.txt"))
 
-    def test_open_stops_at_nul_and_does_not_overrun(self, syscall, mock_memory):
+    def test_open_stops_at_nul_and_does_not_overrun(
+        self, syscall, mock_memory, tmp_path
+    ):
+        syscall.open_root = str(tmp_path)
         # Deliberately put extra bytes after the NUL to prove they're ignored
-        path = b"/a/b\x00garbage_after_nul"
-        for i, b in enumerate(path):
-            mock_memory.write_bytes(0x3000 + i, bytes([b]), 1)
+        path = b"a/b\x00garbage_after_nul"
+        self._write_path(mock_memory, path)
         syscall.lib.sys_open.return_value = 3
 
         syscall.open(path_addr=0x3000, flags=0, mode=0)
 
         called_path = syscall.lib.sys_open.call_args[0][0]
-        assert called_path == b"/a/b"
+        assert called_path == os.fsencode(str(tmp_path / "a" / "b"))
 
     def test_open_returns_negative_one_on_error(self, syscall, mock_memory):
         mock_memory.write_bytes(0x3000, b"\x00", 1)  # empty path
@@ -260,8 +269,9 @@ class TestOpen:
 
         assert result == -1
 
-    def test_open_passes_flags_and_mode_through(self, syscall, mock_memory):
-        mock_memory.write_bytes(0x3000, b"\x00", 1)
+    def test_open_passes_flags_and_mode_through(self, syscall, mock_memory, tmp_path):
+        syscall.open_root = str(tmp_path)
+        self._write_path(mock_memory, b"file.txt\x00")
         syscall.lib.sys_open.return_value = 3
 
         syscall.open(path_addr=0x3000, flags=577, mode=0o644)

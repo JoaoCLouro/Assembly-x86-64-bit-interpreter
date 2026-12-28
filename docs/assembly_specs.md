@@ -354,7 +354,10 @@ written to the real file descriptor.
 
 ### `open` (2)
 
-Opens a real host file, given a path stored in simulated memory.
+Opens a real host file, given a path stored in simulated memory. Access is
+confined to a sandbox root directory, which defaults to the interpreter
+process's current working directory (configurable via the
+`Syscall(..., open_root=...)` constructor parameter).
 
 | Register | Meaning |
 |----------|---------|
@@ -365,9 +368,11 @@ Opens a real host file, given a path stored in simulated memory.
 
 The path is read one byte at a time from simulated memory starting at the
 given address, stopping at the first NUL byte (capped at 4096 bytes as a
-safety limit against a missing terminator). The resulting real fd is
-returned directly in `rax` and can be used with `read`, `write`, and `close`
-exactly like any other fd.
+safety limit against a missing terminator). Relative paths are resolved
+against the sandbox root. Absolute paths and paths that escape the root via
+`..` or symlinks are rejected with `-1`. The resolved path is passed to the
+C layer, and the resulting real fd is returned in `rax` for use with
+`read`, `write`, and `close`.
 
 ### `close` (3)
 

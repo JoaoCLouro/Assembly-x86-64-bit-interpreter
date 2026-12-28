@@ -289,6 +289,8 @@ TEST(test_dispatch_not) {
     ASSERT(info != NULL);
 
     set64(regs, REG_A, 0x00000000FFFFFFFFULL);
+    uint32_t flags_before = 0x00000C55U;
+    write_rflags(regs, flags_before);
 
     set_instruction(info, OP_NOT);
     set_operand_info(info, "op1", REG_A, 8, OP_REGISTER, 0, 0);
@@ -296,6 +298,7 @@ TEST(test_dispatch_not) {
     dispatch(info);
 
     ASSERT(get64(regs, REG_A) == 0xFFFFFFFF00000000ULL);
+    ASSERT(read_rflags(regs) == flags_before);
     destroy_info(info, regs, table);
 }
 

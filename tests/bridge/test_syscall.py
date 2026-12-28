@@ -11,7 +11,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from interpreter._src.bridges.syscall import Syscall
+from interpreter._src.bridges.syscall import Syscall, SyscallSignal
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -100,14 +100,28 @@ class TestDispatch:
 
         assert mock_registers.read_reg("rax") == 5
 
-    def test_unknown_syscall_number_is_a_noop(self, syscall, mock_registers):
+    def test_unknown_syscall_number_reports_unknown_without_side_effects(
+        self, syscall, mock_registers
+    ):
         set_call(mock_registers, rax=9999)
 
-        syscall.syscall()  # must not raise
+        result = syscall.syscall()
 
+        assert result is SyscallSignal.UNKNOWN
         assert mock_registers.read_reg("rax") == 9999  # untouched, no handler ran
         syscall.lib.sys_write.assert_not_called()
         syscall.lib.sys_read.assert_not_called()
+
+    def test_failed_syscall_returns_minus_one_as_plain_data(
+        self, syscall, mock_registers
+    ):
+        syscall.lib.sys_open.return_value = -1
+        set_call(mock_registers, rax=Syscall.SYS_OPEN, rdi=0, rsi=0, rdx=0)
+
+        result = syscall.syscall()
+
+        assert result == -1
+        assert mock_registers.read_reg("rax") == -1
 
     def test_exit_surfaces_guest_status_and_does_not_write_to_rax(
         self, syscall, mock_registers

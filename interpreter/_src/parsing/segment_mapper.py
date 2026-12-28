@@ -164,8 +164,13 @@ class Segment_Mapper:
         """
         # Pointers for lines of usable memory and address at use from a Data_memory object
         index: int = 0
-        current_rip: Address = RODATA_BASE
-        while index < self.rip:
+        section_pointers: dict[str, Address] = {
+            "rodata": RODATA_BASE,
+            "data": DATA_BASE,
+            "bss": BSS_BASE,
+        }
+        current_section: str | None = None
+        while index < len(self.memory_list):
             tokens = self.memory_list[index]
 
             # Just for prevention
@@ -173,28 +178,29 @@ class Segment_Mapper:
                 index += 1
                 continue
 
-            if tokens[0] == "section":
-                section_name: str = tokens[1]
-                if (
-                    section_name.lstrip(".") == "rodata"
-                    or section_name.lstrip(".") == "data"
-                ):
-                    if section_name.lstrip(".") == "rodata":
-                        current_rip = RODATA_BASE
-                    else:
-                        current_rip = DATA_BASE
-                    current_rip, index = self._load_data(
-                        current_rip, index, section_name.lstrip(".")
+            if tokens[0] == "section" and len(tokens) > 1:
+                section_name: str = tokens[1].lstrip(".")
+                current_section = section_name
+                if section_name in ("rodata", "data"):
+                    section_pointers[section_name], index = self._load_data(
+                        section_pointers[section_name], index, section_name
                     )
                     continue  # index already points past everything _load_data consumed
-                elif section_name.lstrip(".") == "bss":
-                    current_rip = BSS_BASE
-                    current_rip, index = self._load_bss(current_rip, index)
+                elif section_name == "bss":
+                    section_pointers["bss"], index = self._load_bss(
+                        section_pointers["bss"], index
+                    )
                     continue  # index already points past everything _load_bss consumed
-                elif section_name.lstrip(".") == "text":
-                    return
+                index += 1
+                continue
 
-            elif Segment_Mapper._is_constant_declaration(tokens):
+            # Code instructions inside .text are handled by _load_text/fetch_labels,
+            # not by the data-section parser.
+            if current_section == "text":
+                index += 1
+                continue
+
+            if Segment_Mapper._is_constant_declaration(tokens):
                 self._load_constant(tokens, index)
             index += 1
 

@@ -52,9 +52,11 @@ class Interpreter_x86:
         if self.register:
             self.register.clean()
 
-    def run(self) -> ExitCode:
+    def run(self) -> int:
         """
-        Runs the interpreter and returns the appropriate exit code sent by the interpreter in case of a savable exit code.\n
+        Runs the interpreter and returns its exit status: an internal ExitCode
+        for interpreter/parse errors, or the status passed by the guest to the
+        exit syscall.\n
         If the program fails at segment parsing returns an unrecoverable exit status
         """
         self.state_code = (

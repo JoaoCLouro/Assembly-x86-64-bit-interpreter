@@ -463,6 +463,34 @@ class TestRun:
 
         assert call_count["n"] == 3
 
+    def test_run_propagates_guest_exit_status_from_system_exit(
+        self, control_unit, monkeypatch, capsys
+    ):
+        control_unit.rip = -1
+        control_unit.registers.read_trap_flag.return_value = 0
+
+        def raising_step(self):
+            raise SystemExit(42)
+
+        monkeypatch.setattr(type(control_unit), "_step", raising_step)
+
+        assert control_unit.run() == 42
+        assert "Exit due to" not in capsys.readouterr().out
+
+    def test_run_reports_internal_exit_code_from_system_exit(
+        self, control_unit, monkeypatch, capsys
+    ):
+        control_unit.rip = -1
+        control_unit.registers.read_trap_flag.return_value = 0
+
+        def raising_step(self):
+            raise SystemExit(ExitCode.INVALID_SYSCALL)
+
+        monkeypatch.setattr(type(control_unit), "_step", raising_step)
+
+        assert control_unit.run() == ExitCode.INVALID_SYSCALL
+        assert "Exit due to INVALID_SYSCALL" in capsys.readouterr().out
+
     def test_run_catches_exceptions_from_step_and_marks_finished(
         self,
         control_unit: Control_Unit,

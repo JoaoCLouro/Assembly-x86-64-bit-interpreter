@@ -153,6 +153,11 @@ def main() -> None:
 
     if debugging:
         debugger: Debugger = Debugger(cpu)
+        try:
+            with open(file, encoding="utf-8") as source_file:
+                debugger.attach_source(source_file.read())
+        except OSError:
+            pass  # debugger falls back to the parsed lines
         debug_cli: DebugCLI = DebugCLI(debugger)
         debug_cli.run()
     else:

@@ -2,6 +2,10 @@ Screen {
     layout: horizontal;
     background: $background;
     color: $text;
+    scrollbar-background: $background;
+    scrollbar-background-hover: $background;
+    scrollbar-background-active: $background;
+    scrollbar-corner-color: $background;
 }
 
 /* Left Panel: Program Source */
@@ -16,6 +20,10 @@ Screen {
     overflow-y: scroll;
     overflow-x: auto;
     padding-left: 0;
+    scrollbar-background: $surface;
+    scrollbar-background-hover: $surface;
+    scrollbar-background-active: $surface;
+    scrollbar-corner-color: $surface;
 }
 
 .program Static {
@@ -38,6 +46,10 @@ Screen {
     padding: 1 2;
     overflow-y: scroll;
     overflow-x: auto;
+    scrollbar-background: $surface-darken-1;
+    scrollbar-background-hover: $surface-darken-1;
+    scrollbar-background-active: $surface-darken-1;
+    scrollbar-corner-color: $surface-darken-1;
 }
 
 .help_text {
@@ -51,12 +63,20 @@ Screen {
     border-title-color: $secondary-lighten-2;
     border-title-style: bold;
     background: $surface-darken-1;
+    scrollbar-background: $surface-darken-1;
+    scrollbar-background-hover: $surface-darken-1;
+    scrollbar-background-active: $surface-darken-1;
+    scrollbar-corner-color: $surface-darken-1;
 }
 
 .debug_output {
     padding: 1 2;
     background: transparent;
     color: $text-muted;
+    scrollbar-background: $surface-darken-1;
+    scrollbar-background-hover: $surface-darken-1;
+    scrollbar-background-active: $surface-darken-1;
+    scrollbar-corner-color: $surface-darken-1;
 }
 
 #debug_input {
@@ -91,6 +111,10 @@ Screen {
     padding: 1 2;
     overflow-y: auto;
     overflow-x: auto;
+    scrollbar-background: $surface;
+    scrollbar-background-hover: $surface;
+    scrollbar-background-active: $surface;
+    scrollbar-corner-color: $surface;
 }
 
 .terminal_wrapper {
@@ -100,12 +124,20 @@ Screen {
     border-title-color: $error-lighten-2;
     border-title-style: bold;
     background: $surface-darken-1;
+    scrollbar-background: $surface-darken-1;
+    scrollbar-background-hover: $surface-darken-1;
+    scrollbar-background-active: $surface-darken-1;
+    scrollbar-corner-color: $surface-darken-1;
 }
 
 .program_terminal {
     padding: 1 1;
     background: transparent;
     color: $text;
+    scrollbar-background: $surface-darken-1;
+    scrollbar-background-hover: $surface-darken-1;
+    scrollbar-background-active: $surface-darken-1;
+    scrollbar-corner-color: $surface-darken-1;
 }
 
 ScrollBar {
@@ -147,6 +179,21 @@ Screen.light .program_terminal {
     background: #e1e1e1;
     color: #1e1e1e;
 }
+
+Screen.light .program,
+Screen.light .registers,
+Screen.light .stack_wrapper,
+Screen.light .help_wrapper,
+Screen.light .debug_wrapper,
+Screen.light .debug_output,
+Screen.light .terminal_wrapper,
+Screen.light .program_terminal {
+    scrollbar-background: #e1e1e1;
+    scrollbar-background-hover: #e1e1e1;
+    scrollbar-background-active: #e1e1e1;
+    scrollbar-corner-color: #e1e1e1;
+}
+
 .middle_row {
     width: 100%;
     height: 1fr;
@@ -163,8 +210,263 @@ Screen.light .program_terminal {
     overflow: auto;
     border: round #a855f7;
     padding: 0 1;
+    scrollbar-background: $background;
+    scrollbar-background-hover: $background;
+    scrollbar-background-active: $background;
+    scrollbar-corner-color: $background;
 }
 
 .stack_wrapper Static {
     width: auto;
+}
+
+/* ---- Monochrome dark mode (.mono class on Screen) ---- */
+
+Screen.mono {
+    background: #0f0f11;
+    color: #d4d4d8;
+    scrollbar-background: #121214;
+    scrollbar-background-hover: #121214;
+    scrollbar-background-active: #121214;
+    scrollbar-color: #323238;
+    scrollbar-color-hover: #4a4a52;
+    scrollbar-color-active: #6e6e78;
+    scrollbar-corner-color: #121214;
+}
+
+Screen.mono .program,
+Screen.mono .registers,
+Screen.mono .stack_wrapper {
+    background: #161618;
+    color: #d4d4d8;
+    border: round #2e2e33;
+    border-title-color: #8c8c96;
+    border-title-background: #161618;
+    border-title-style: bold;
+    scrollbar-background: #161618;
+    scrollbar-background-hover: #161618;
+    scrollbar-background-active: #161618;
+    scrollbar-color: #323238;
+    scrollbar-color-hover: #4a4a52;
+    scrollbar-color-active: #6e6e78;
+    scrollbar-corner-color: #161618;
+}
+
+Screen.mono .help_wrapper,
+Screen.mono .debug_wrapper,
+Screen.mono .terminal_wrapper {
+    background: #121214;
+    color: #d4d4d8;
+    border: round #2e2e33;
+    border-title-color: #8c8c96;
+    border-title-background: #121214;
+    border-title-style: bold;
+    scrollbar-background: #121214;
+    scrollbar-background-hover: #121214;
+    scrollbar-background-active: #121214;
+    scrollbar-color: #323238;
+    scrollbar-color-hover: #4a4a52;
+    scrollbar-color-active: #6e6e78;
+    scrollbar-corner-color: #121214;
+}
+
+Screen.mono .help_text {
+    color: #9a9aa4;
+}
+
+Screen.mono .debug_output {
+    background: transparent;
+    color: #9a9aa4;
+    scrollbar-background: #121214;
+    scrollbar-background-hover: #121214;
+    scrollbar-background-active: #121214;
+    scrollbar-color: #323238;
+    scrollbar-color-hover: #4a4a52;
+    scrollbar-color-active: #6e6e78;
+    scrollbar-corner-color: #121214;
+}
+
+Screen.mono .program_terminal {
+    background: transparent;
+    color: #d4d4d8;
+    scrollbar-background: #121214;
+    scrollbar-background-hover: #121214;
+    scrollbar-background-active: #121214;
+    scrollbar-color: #323238;
+    scrollbar-color-hover: #4a4a52;
+    scrollbar-color-active: #6e6e78;
+    scrollbar-corner-color: #121214;
+}
+
+Screen.mono .debug_wrapper:focus-within,
+Screen.mono .terminal_wrapper:focus-within {
+    border: round #6e6e78;
+    border-title-color: #d4d4d8;
+}
+
+Screen.mono #debug_input {
+    background: #1a1a1d;
+    color: #e4e4e7;
+    border: round #38383f;
+    border-title-color: #8c8c96;
+    border-title-background: #1a1a1d;
+    border-title-style: bold;
+}
+
+Screen.mono #debug_input:focus {
+    background: #202024;
+    border: double #8c8c96;
+    border-title-color: #e4e4e7;
+    border-title-background: #202024;
+}
+
+Screen.mono #debug_input > .input--placeholder {
+    color: #5c5c66;
+}
+
+Screen.mono #debug_input > .input--cursor {
+    background: #d4d4d8;
+    color: #141416;
+}
+
+Screen.mono #debug_input > .input--selection {
+    background: #3f3f46;
+    color: #f4f4f5;
+}
+
+Screen.mono ScrollBar {
+    background: transparent;
+    color: #323238;
+}
+
+Screen.mono ScrollBar:hover {
+    color: #6e6e78;
+}
+
+/* ---- Monochrome light mode (.light.mono classes on Screen) ---- */
+
+Screen.light.mono {
+    background: #e8e8ec;
+    color: #1e1e22;
+    scrollbar-background: #ededf0;
+    scrollbar-background-hover: #ededf0;
+    scrollbar-background-active: #ededf0;
+    scrollbar-color: #c4c4cc;
+    scrollbar-color-hover: #9a9aa4;
+    scrollbar-color-active: #63636e;
+    scrollbar-corner-color: #ededf0;
+}
+
+Screen.light.mono .program,
+Screen.light.mono .registers,
+Screen.light.mono .stack_wrapper {
+    background: #f4f4f6;
+    color: #1e1e22;
+    border: round #c4c4cc;
+    border-title-color: #52525b;
+    border-title-background: #f4f4f6;
+    scrollbar-background: #f4f4f6;
+    scrollbar-background-hover: #f4f4f6;
+    scrollbar-background-active: #f4f4f6;
+    scrollbar-color: #c4c4cc;
+    scrollbar-color-hover: #9a9aa4;
+    scrollbar-color-active: #63636e;
+    scrollbar-corner-color: #f4f4f6;
+}
+
+Screen.light.mono .help_wrapper,
+Screen.light.mono .debug_wrapper,
+Screen.light.mono .terminal_wrapper {
+    background: #ededf0;
+    color: #1e1e22;
+    border: round #c4c4cc;
+    border-title-color: #52525b;
+    border-title-background: #ededf0;
+    scrollbar-background: #ededf0;
+    scrollbar-background-hover: #ededf0;
+    scrollbar-background-active: #ededf0;
+    scrollbar-color: #c4c4cc;
+    scrollbar-color-hover: #9a9aa4;
+    scrollbar-color-active: #63636e;
+    scrollbar-corner-color: #ededf0;
+}
+
+Screen.light.mono .debug_wrapper:focus-within,
+Screen.light.mono .terminal_wrapper:focus-within {
+    border: round #63636e;
+    border-title-color: #18181b;
+}
+
+Screen.light.mono #debug_input {
+    background: #f9f9fb;
+    color: #18181b;
+    border: round #b8b8c2;
+    border-title-color: #52525b;
+    border-title-background: #f9f9fb;
+}
+
+Screen.light.mono #debug_input:focus {
+    background: #ffffff;
+    border: double #52525b;
+    border-title-color: #18181b;
+    border-title-background: #ffffff;
+}
+
+Screen.light.mono #debug_input > .input--placeholder {
+    color: #8c8c96;
+}
+
+Screen.light.mono #debug_input > .input--cursor {
+    background: #27272a;
+    color: #fafafb;
+}
+
+Screen.light.mono #debug_input > .input--selection {
+    background: #d4d4d8;
+    color: #18181b;
+}
+
+Screen.light.mono .program Static,
+Screen.light.mono .registers Static,
+Screen.light.mono .stack_wrapper Static {
+    background: #f4f4f6;
+    color: #1e1e22;
+}
+
+Screen.light.mono .help_text {
+    background: #ededf0;
+    color: #4f4f59;
+}
+
+Screen.light.mono .debug_output {
+    background: #ededf0;
+    color: #4f4f59;
+    scrollbar-background: #ededf0;
+    scrollbar-background-hover: #ededf0;
+    scrollbar-background-active: #ededf0;
+    scrollbar-color: #c4c4cc;
+    scrollbar-color-hover: #9a9aa4;
+    scrollbar-color-active: #63636e;
+    scrollbar-corner-color: #ededf0;
+}
+
+Screen.light.mono .program_terminal {
+    background: #ededf0;
+    color: #1e1e22;
+    scrollbar-background: #ededf0;
+    scrollbar-background-hover: #ededf0;
+    scrollbar-background-active: #ededf0;
+    scrollbar-color: #c4c4cc;
+    scrollbar-color-hover: #9a9aa4;
+    scrollbar-color-active: #63636e;
+    scrollbar-corner-color: #ededf0;
+}
+
+Screen.light.mono ScrollBar {
+    background: transparent;
+    color: #c4c4cc;
+}
+
+Screen.light.mono ScrollBar:hover {
+    color: #63636e;
 }

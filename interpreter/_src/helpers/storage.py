@@ -32,7 +32,7 @@ class Storage:
         """
         base_dir = CACHE_DIR if use_cache else PROJECT_ROOT
         if use_cache and not os.path.exists(base_dir):
-            os.makedirs(base_dir)
+            os.makedirs(base_dir, exist_ok=True)
         return os.path.join(base_dir, file_name)
 
     @staticmethod
@@ -58,7 +58,7 @@ class Storage:
         for name in os.listdir(CACHE_DIR):
             file_path = os.path.join(CACHE_DIR, name)
             try:
-                if os.path.isfile(file_path):
+                if name != "valid_instructions.json" and os.path.isfile(file_path):
                     os.remove(file_path)
             except OSError as e:
                 print(f"Error while deleting file {file_path}: {e}")

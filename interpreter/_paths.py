@@ -1,7 +1,10 @@
+import atexit
 import ctypes
 import importlib.util
 import os
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 
@@ -20,7 +23,22 @@ def _find_project_root(start_dir: str) -> str:
 PACKAGE_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_ROOT = _find_project_root(PACKAGE_DIR)
 SRC_ROOT = os.path.join(PACKAGE_DIR, "_src") + os.sep
-CACHE_DIR = os.path.join(SRC_ROOT, "program_cache")
+
+
+def _make_process_cache_dir() -> str:
+    """
+    Create a writable, per-process cache directory outside the package tree.
+
+    Installed packages may live in a read-only location, and a shared global
+    cache lets one process's cleanup delete another process's intermediate
+    files. A unique temp directory avoids both and is removed on exit.
+    """
+    cache_dir = tempfile.mkdtemp(prefix="assembly-interpreter-cache-")
+    atexit.register(shutil.rmtree, cache_dir, ignore_errors=True)
+    return cache_dir
+
+
+CACHE_DIR = _make_process_cache_dir()
 
 if SRC_ROOT not in sys.path:
     sys.path.insert(0, SRC_ROOT)

@@ -60,6 +60,16 @@ class TestCleanCache:
             cache.iterdir()
         )  # Ensures the cache directory is completely empty
 
+    def test_preserves_valid_instructions_json(self, tmp_path):
+        cache = tmp_path / "cache"
+        (cache / "temp.json").write_text("[]")
+        (cache / "valid_instructions.json").write_text("{}")
+
+        Storage.clean_cache()
+
+        assert not (cache / "temp.json").exists()
+        assert (cache / "valid_instructions.json").exists()
+
 
 # ---------------------------------------------------------------------------
 # save_file

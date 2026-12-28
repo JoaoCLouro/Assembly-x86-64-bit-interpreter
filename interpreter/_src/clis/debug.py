@@ -109,7 +109,7 @@ class DebugCLI(App[None]):
         | MASK_KEYWORD_NAMES
     )
     CODE_TOKEN_RE: ClassVar[re.Pattern[str]] = re.compile(
-        r'"(?:\\.|[^"])*"|\'(?:\\.|[^\'])*\'|#define\b|[A-Za-z_]\w*:|[A-Za-z_]\w*'
+        r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|#define\b|[A-Za-z_]\w*:?'
     )
 
     # Cyan and red stay their own hues in light mode (darkened for contrast instead of inverted).

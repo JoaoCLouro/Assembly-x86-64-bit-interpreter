@@ -743,6 +743,70 @@ class TestSolveOperandsLabelsAndConstants:
         assert parser.op1.address == 7
 
 
+class TestImmediateWidthValidation:
+    @pytest.mark.parametrize("literal", ["-128", "-1", "0", "255"])
+    def test_byte_immediate_within_range(self, parser, literal):
+        parser.solve_operands(["", literal, "1", "al"])
+        assert parser.op2.size == 1
+
+    @pytest.mark.parametrize("literal", ["-129", "256", "0x100", "-0x81"])
+    def test_byte_immediate_out_of_range_raises(self, parser, literal):
+        with pytest.raises(SyntaxError):
+            parser.solve_operands(["", literal, "1", "al"])
+
+    @pytest.mark.parametrize(
+        "literal,valid",
+        [
+            ("4294967295", True),
+            ("-2147483648", True),
+            ("4294967296", False),
+            ("-2147483649", False),
+        ],
+    )
+    def test_dword_immediate_range(self, parser, literal, valid):
+        if valid:
+            parser.solve_operands(["", literal, "4", "eax"])
+            assert parser.op2.size == 4
+        else:
+            with pytest.raises(SyntaxError):
+                parser.solve_operands(["", literal, "4", "eax"])
+
+    @pytest.mark.parametrize(
+        "literal,valid",
+        [
+            ("18446744073709551615", True),
+            ("-9223372036854775808", True),
+            ("18446744073709551616", False),
+            ("-9223372036854775809", False),
+        ],
+    )
+    def test_qword_immediate_range(self, parser, literal, valid):
+        if valid:
+            parser.solve_operands(["", literal, "8", "rax"])
+        else:
+            with pytest.raises(SyntaxError):
+                parser.solve_operands(["", literal, "8", "rax"])
+
+    def test_explicit_sized_immediate_operand_is_validated(self, parser):
+        with pytest.raises(SyntaxError):
+            parser.solve_operands(["", "", "1", "300"])
+
+    def test_memory_destination_infers_and_validates_immediate_width(
+        self, parser, fake_registers
+    ):
+        fake_registers.values["rax"] = 0x1000
+        parser.solve_operands(["", "255", "1", "[rax]"])
+        assert parser.op2.size == 1
+
+        with pytest.raises(SyntaxError):
+            parser.solve_operands(["", "256", "1", "[rax]"])
+
+    def test_constant_immediate_is_width_validated(self, parser):
+        parser.constants["MAX_BYTE"] = {"line": 0, "value": 300}
+        with pytest.raises(SyntaxError):
+            parser.solve_operands(["", "MAX_BYTE", "1", "al"])
+
+
 class TestSolveMemoryOperand:
     def test_simple_base_register(self, parser, fake_registers):
         fake_registers.values["rax"] = 1000

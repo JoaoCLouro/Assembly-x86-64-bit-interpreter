@@ -348,6 +348,10 @@ class Instruction_Parser:
             self.op2.clear()
             return
 
+        # Keep the original signed value of each immediate so width validation
+        # can run after operand-size inference has filled in inferred sizes.
+        immediate_values: dict[int, int] = {}
+
         # (operand_instance, size_idx, expr_idx) — op2 uses indices 0/1, op1 uses indices 2/3
         for operand_obj, size_idx, expr_idx in ((self.op2, 0, 1), (self.op1, 2, 3)):
             expr = operands_info[expr_idx]
@@ -368,15 +372,18 @@ class Instruction_Parser:
                 is_signed = 1 if val < 0 else 0
                 raw_bits = val & 0xFFFFFFFFFFFFFFFF  # Mask for C FFI bindings
                 operand_obj.set(expr, 2, raw_bits, size, is_signed=is_signed)
+                immediate_values[id(operand_obj)] = val
             elif self.is_label(expr):
                 resolved = self._solve_label_or_constant(expr)
                 operand_obj.set(expr, 2, resolved, size)
+                immediate_values[id(operand_obj)] = resolved
             else:
                 raise ValueError(
                     "Program parsing ran into a problem! Aborting execution ..."
                 )
 
         self._infer_unsized_memory_operand()
+        self._validate_immediate_widths(immediate_values)
 
     def _infer_unsized_memory_operand(self) -> None:
         """
@@ -394,12 +401,34 @@ class Instruction_Parser:
         op1, op2 = self.op1, self.op2
 
         if op1.is_valid() and op2.is_valid():
-            # op1 is memory (type 0) or immediate (type 2) with no size, op2 is a register
-            if op1.type in (0, 2) and op1.size == 0 and op2.type == 1:
-                op1.size = op2.size
-            # op2 is memory (type 0) or immediate (type 2) with no size, op1 is a register
-            elif op2.type in (0, 2) and op2.size == 0 and op1.type == 1:
-                op2.size = op1.size
+            for target, other in ((op1, op2), (op2, op1)):
+                if target.size != 0 or other.size == 0:
+                    continue
+                # An immediate can take its width from any explicitly sized
+                # counterpart (register or memory), e.g. "mov al, 5" or
+                # "mov byte [rax], 5".
+                if target.type == 2 or (target.type == 0 and other.type == 1):
+                    target.size = other.size
+
+    def _validate_immediate_widths(self, immediate_values: dict[int, int]) -> None:
+        """
+        Validates that each immediate/constant operand fits the width of its
+        resolved operand size. Both signed and unsigned representations are
+        accepted (e.g. a byte allows -128..255), matching x86 encoding.
+        """
+        for operand in (self.op1, self.op2):
+            if not operand.is_valid() or operand.type != 2 or operand.size <= 0:
+                continue
+            value = immediate_values.get(id(operand))
+            if value is None:
+                continue
+            bits = operand.size * 8
+            min_value = -(1 << (bits - 1))
+            max_value = (1 << bits) - 1
+            if not min_value <= value <= max_value:
+                raise SyntaxError(
+                    f"IMMEDIATE VALUE {value} DOES NOT FIT IN {operand.size} BYTE(S) AT LINE {self.rip}!"
+                )
 
     def _solve_register_operand(
         self, operand_obj: Operand, expr: str, size: int

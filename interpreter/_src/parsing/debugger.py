@@ -24,7 +24,11 @@ from collections.abc import Generator, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 
-from interpreter._src.parsing.control_unit import Control_Unit, CPUException
+from interpreter._src.parsing.control_unit import (
+    Control_Unit,
+    CPUException,
+    CPUExit,
+)
 from interpreter._src.parsing.patter_matching_helpers import REGISTER_PATTERN
 
 
@@ -794,8 +798,10 @@ class Debugger:
                 message=self._localize_message(str(e)),
             )
             self._localize_output_since(mark)
-        except SystemExit as e:
-            # The interpreter calls sys.exit on bad instructions, a missing exit, etc.
+        except (CPUExit, SystemExit) as e:
+            # The control unit raises CPUExit on bad instructions, a missing
+            # exit, etc.; SystemExit is still handled for guest exits and
+            # compatibility with custom control-unit front ends.
             self._exit_stop = self._stop_from_exit(e)
             self._localize_output_since(mark)
         return self._exit_stop
@@ -811,7 +817,7 @@ class Debugger:
         self._output.truncate()
         self._output.write(self._localize_message(text[mark:]))
 
-    def _stop_from_exit(self, exc: SystemExit) -> Stop:
+    def _stop_from_exit(self, exc: CPUExit | SystemExit) -> Stop:
         code = exc.code
         name = getattr(code, "name", None)  # ExitCode members carry a name
         value = getattr(code, "value", code)

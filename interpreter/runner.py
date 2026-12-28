@@ -176,6 +176,11 @@ def main() -> None:
         if output_path is not None:
             export_state(output_path, state, exit_code)
 
+        # Surface the interpreter's runtime exit status to the host process.
+        # Without this, failures (bad instruction, divide by zero, guest exit
+        # status, ...) are only printed and the CLI still exits 0.
+        sys.exit(int(exit_code))
+
 
 def get_file() -> str:
     """

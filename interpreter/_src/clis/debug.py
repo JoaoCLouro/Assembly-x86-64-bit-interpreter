@@ -58,6 +58,7 @@ class DebugCLI(App[None]):
         self.command_history: list[str] = []
         self.history_index: int = -1
         self._light_mode: bool = False
+        self._mono_mode: bool = False
         self._log_entries: list[tuple[str, str]] = []
         self._terminal_entries: list[tuple[str, str]] = []
         self._execution_running: bool = False
@@ -65,6 +66,7 @@ class DebugCLI(App[None]):
     BINDINGS: ClassVar[list[BindingType]] = [
         ("q", "quit", "Quit"),
         ("ctrl+t", "toggle_dark", "Toggle Light/Dark"),
+        ("ctrl+m", "toggle_mono", "Toggle Mono/Default"),
         ("escape", "unfocus_prompt", "Unfocus Prompt"),
         ("i", "focus_prompt", "Focus Prompt"),
         Binding("enter", "focus_prompt", "Focus Prompt", show=False),
@@ -117,6 +119,11 @@ class DebugCLI(App[None]):
     ARROW_STYLE_LIGHT: ClassVar[str] = "bold #006673"
     PROMPT_STYLE_DARK: ClassVar[str] = "bold cyan"
     PROMPT_STYLE_LIGHT: ClassVar[str] = "bold #006673"
+    # Monochrome variants mute only UI arrow and prompt accents.
+    ARROW_STYLE_MONO_DARK: ClassVar[str] = "bold #e4e4e7"
+    ARROW_STYLE_MONO_LIGHT: ClassVar[str] = "bold #18181b"
+    PROMPT_STYLE_MONO_DARK: ClassVar[str] = "bold #b4b4bc"
+    PROMPT_STYLE_MONO_LIGHT: ClassVar[str] = "bold #3f3f46"
     ERROR_STYLE_DARK: ClassVar[str] = "bold red"
     ERROR_STYLE_LIGHT: ClassVar[str] = "bold #b00020"
     KEYWORD_STYLE_DARK: ClassVar[str] = "bold #ff5f56"
@@ -129,10 +136,22 @@ class DebugCLI(App[None]):
 
     @property
     def _arrow_style(self) -> str:
+        if self._mono_mode:
+            return (
+                self.ARROW_STYLE_MONO_LIGHT
+                if self._light_mode
+                else self.ARROW_STYLE_MONO_DARK
+            )
         return self.ARROW_STYLE_LIGHT if self._light_mode else self.ARROW_STYLE_DARK
 
     @property
     def _prompt_style(self) -> str:
+        if self._mono_mode:
+            return (
+                self.PROMPT_STYLE_MONO_LIGHT
+                if self._light_mode
+                else self.PROMPT_STYLE_MONO_DARK
+            )
         return self.PROMPT_STYLE_LIGHT if self._light_mode else self.PROMPT_STYLE_DARK
 
     @property
@@ -174,6 +193,10 @@ class DebugCLI(App[None]):
             self.screen.add_class("light")
         else:
             self.screen.remove_class("light")
+        if self._mono_mode:
+            self.screen.add_class("mono")
+        else:
+            self.screen.remove_class("mono")
 
     def _on_theme_changed(self, theme: Any) -> None:
         self._light_mode = not bool(getattr(theme, "dark", True))
@@ -242,6 +265,10 @@ class DebugCLI(App[None]):
         self.theme = (
             "textual-dark" if self.theme == "textual-light" else "textual-light"
         )
+
+    def action_toggle_mono(self) -> None:
+        target = "default" if self._mono_mode else "mono"
+        self._set_theme(target, self.query_one(".debug_output", RichLog))
 
     async def action_quit(self) -> None:
         self.exit()
@@ -321,7 +348,9 @@ class DebugCLI(App[None]):
 
         if tokens[0] in ("light", "dark"):
             if len(tokens) > 1:
-                self._write_log("plain", "Usage: theme [light|dark]", output_log)
+                self._write_log(
+                    "plain", "Usage: theme [light|dark|mono|default]", output_log
+                )
             else:
                 self._set_theme(tokens[0], output_log)
             return
@@ -332,7 +361,9 @@ class DebugCLI(App[None]):
             elif len(tokens) == 2:
                 self._set_theme(tokens[1], output_log)
             else:
-                self._write_log("plain", "Usage: theme [light|dark]", output_log)
+                self._write_log(
+                    "plain", "Usage: theme [light|dark|mono|default]", output_log
+                )
             return
 
         try:
@@ -395,6 +426,20 @@ class DebugCLI(App[None]):
             )
 
     def _set_theme(self, mode: str, output_log: RichLog) -> None:
+        if mode in ("mono", "default"):
+            target_mono = mode == "mono"
+            label = "monochrome" if target_mono else "default"
+            if self._mono_mode == target_mono:
+                self._write_log("plain", f"Already in {label} mode.", output_log)
+                return
+            self._mono_mode = target_mono
+            self._apply_screen_theme_class()
+            self.update_panels()
+            self._refresh_log()
+            self._refresh_terminal()
+            self._write_log("plain", f"Switched to {label} mode.", output_log)
+            return
+
         if mode == "toggle":
             target = "textual-dark" if self._light_mode else "textual-light"
         elif mode == "light":
@@ -402,7 +447,9 @@ class DebugCLI(App[None]):
         elif mode == "dark":
             target = "textual-dark"
         else:
-            self._write_log("plain", "Usage: theme [light|dark]", output_log)
+            self._write_log(
+                "plain", "Usage: theme [light|dark|mono|default]", output_log
+            )
             return
 
         label = "light" if target == "textual-light" else "dark"
@@ -517,7 +564,7 @@ class DebugCLI(App[None]):
             "  no help (nh)                         hide this panel",
             "  stack (st) [show|hide]               toggle/show/hide stack panel",
             "  no stack (nst)                       hide stack panel",
-            "  theme [light|dark]                   toggle light/dark mode",
+            "  theme [light|dark|mono|default]      toggle light/dark or switch style",
         ]
         for i, line in enumerate(lines):
             if line.lstrip().startswith("help (h)"):

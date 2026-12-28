@@ -330,7 +330,7 @@ TUI layout and theme commands:
 * **Radix only affects registers.** Use `x/` format letters to choose how memory is shown.
 * **Unreadable memory is reported, not fatal.** Only `MemoryError` from the memory model is turned into a "Cannot access memory" message. Any other exception from it is a bug and propagates.
 * **Program output is captured via `Syscall.on_write`.** During `step()` and `run_chunk()`, the debugger attaches an optional `on_write` callback to `Control_Unit.syscall` (and wraps `sys.stdout`) to capture `fd 1` (`stdout`) and `fd 2` (`stderr`) cross-platform without altering normal execution or OS file descriptors. Real file descriptors (`fd >= 3` from `open()`) continue to call the compiled C library directly.
-* **`sys.exit` inside the interpreter is caught.** The control unit exits the process on some errors, such as a bad instruction or a missing exit. The debugger reports these as a stop (`Program exited with code N`) and carries on.
+* **CPU exits are caught and turned into stops.** The control unit raises `CPUExit` on some errors, such as a bad instruction or a missing exit (and `SystemExit` from the guest exit syscall). The debugger reports these as a stop (`Program exited with code N`) and carries on without exiting the process.
 * **`quit` does not exit the process.** It ends `repl()` or sets `CommandResult.quit`. The caller decides what happens next.
 * **Errors never end the session.** Only `quit` and Ctrl-D do. Ctrl-C at the prompt prints a reminder instead of quitting.
 

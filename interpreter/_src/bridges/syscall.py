@@ -55,7 +55,6 @@ class Syscall:
     # an arbitrary host buffer via (ctypes.c_uint8 * size)().
     MAX_IO_SIZE: int = 1 << 20  # 1 MiB
 
-
     __slots__ = ["lib", "memory", "on_write", "open_root", "registers"]
 
     def __init__(

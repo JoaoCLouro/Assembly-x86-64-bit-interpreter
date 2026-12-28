@@ -75,6 +75,23 @@ class Storage:
         return os.path.basename(file_name)
 
     @staticmethod
+    def strip_comment(line: str) -> str:
+        """
+        Removes a trailing ';' comment while preserving semicolons inside
+        single- or double-quoted string literals.
+        """
+        quote: str | None = None
+        for index, char in enumerate(line):
+            if quote is not None:
+                if char == quote:
+                    quote = None
+            elif char in ("'", '"'):
+                quote = char
+            elif char == ";":
+                return line[:index]
+        return line
+
+    @staticmethod
     def convert_to_json(file_name: str) -> str:
         """
         Convert any given file to a JSON file, stripping out comments and layout spacing.
@@ -94,7 +111,7 @@ class Storage:
         clean_lines: list[str] = []
 
         for line in raw_text:
-            clean_line = line.split(";")[0].strip()
+            clean_line = Storage.strip_comment(line).strip()
             if clean_line:  # Only preserve real instructions and labels
                 clean_lines.append(clean_line)
 

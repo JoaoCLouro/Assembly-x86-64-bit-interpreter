@@ -147,7 +147,7 @@ class Segment_Mapper:
         # List for usable memory initialization
         self.memory_list = []
         for line in program_lines:
-            code_part: str = line.split(";")[0].strip()
+            code_part: str = Storage.strip_comment(line).strip()
             tokens: list[str] = re.findall(TOKENS_PATTERN, code_part)
             tokens = [
                 token for token in tokens if not re.match(ELEMENTS_TO_SKIP, token)

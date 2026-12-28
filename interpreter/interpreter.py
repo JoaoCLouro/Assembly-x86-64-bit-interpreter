@@ -12,7 +12,8 @@ class Interpreter_x86:
     """
     Class to initialize and run the assembly interpreter.\n
     Requires a file path as a command line argument or user input.
-    Prompts for command line arguments after validating the file path.\n
+    Program arguments are supplied by the caller; an empty/None value means
+    no arguments and never prompts.\n
     Enables state observation after it stops running.
 
     Author: João Carilho Louro
@@ -31,13 +32,12 @@ class Interpreter_x86:
 
         if not file_name:
             file_name = Interpreter_x86._get_file()
-        if not args:
-            args = Interpreter_x86._get_args()
+        program_args: list[str] = list(args) if args is not None else []
 
         Storage.clean_cache()  # Clean cache before starting
 
         self.loader: Segment_Mapper = Segment_Mapper(
-            file_name, len(args) if args else 0, args
+            file_name, len(program_args), program_args
         )
         self.memory = self.loader.memory
         self.register = self.loader.registers
@@ -198,20 +198,6 @@ class Interpreter_x86:
             print("File not found. Please try again.\n")
             return False
         return True
-
-    @staticmethod
-    def _get_args() -> list[str] | None:
-        """
-        Get command line arguments from user input.
-
-        :return: List of command line arguments or None
-        :rtype: list[str] | None
-        """
-        user_input: str = input(
-            "Enter command-line arguments separated by spaces (or press Enter for none): "
-        )
-        args: list[str] = user_input.split() if user_input.strip() else []
-        return args if args else None
 
     @staticmethod
     def _export_state_to(path: str, state: dict[str, int | str]) -> None:

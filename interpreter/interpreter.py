@@ -117,13 +117,9 @@ class Interpreter_x86:
         :type num_rep: int
         :return: Mapping of variable/register name to its current signed value
         :rtype: dict[str, int | str]
-        :raises ValueError: If section is not one of the recognized names
+        :raises ValueError: If section is not recognized or numerical_representation is not 2, 8, 10, or 16
         """
-        if numerical_representation not in [2, 8, 10, 16]:
-            print(
-                f"{numerical_representation} not supported as a numerical representation type. Defaulting to 16"
-            )
-            numerical_representation = 16
+        Interpreter_x86._validate_numerical_representation(numerical_representation)
         return self.cpu.get_state(section, numerical_representation)
 
     def to_json(self, path: str, numerical_representation: int = 10) -> str | None:
@@ -141,7 +137,10 @@ class Interpreter_x86:
         :type num_rep: int
         :return: The same `path` that was written to, or None if the export failed (interpreter did not exit successfully, or the parent directory doesn't exist)
         :rtype: str | None
+        :raises ValueError: If numerical_representation is not 2, 8, 10, or 16
         """
+        Interpreter_x86._validate_numerical_representation(numerical_representation)
+
         if self.state_code == ExitCode.IRRECOVERABLE_ERROR:
             print("Interpreter ended on an irrecoverable error! Export invalid")
             return None
@@ -153,12 +152,6 @@ class Interpreter_x86:
             )
             return None
 
-        if numerical_representation not in [2, 8, 10, 16]:
-            print(
-                f"{numerical_representation} not supported as a numerical representation type. Defaulting to 16"
-            )
-            numerical_representation = 16
-
         Interpreter_x86._export_state_to(
             path, self.get_state("all", numerical_representation)
         )
@@ -167,6 +160,13 @@ class Interpreter_x86:
     # ------------------
     # Static Methods
     # ------------------
+
+    @staticmethod
+    def _validate_numerical_representation(value: int) -> None:
+        if value not in (2, 8, 10, 16):
+            raise ValueError(
+                f"UNSUPPORTED NUMERICAL REPRESENTATION '{value}'. Expected one of: 2, 8, 10, 16."
+            )
 
     @staticmethod
     def _get_file() -> str:

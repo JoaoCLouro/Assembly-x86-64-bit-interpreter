@@ -317,8 +317,8 @@ you're driving execution manually.
   (hexadecimal, the default) — the latter three are returned as
   Python-style prefixed strings (e.g. `"0x2a"`). Negative values are
   shown as their two's-complement bit pattern at the value's actual
-  width, not a signed `"-0x.."` string. An unsupported value falls back
-  to `16` with a warning printed.
+  width, not a signed `"-0x.."` string. An unsupported value raises
+  `ValueError`.
 
 #### `.to_json(path: str, numerical_representation: int = 10) -> str | None`
 

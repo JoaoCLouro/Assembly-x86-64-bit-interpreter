@@ -418,8 +418,7 @@ CPU_SIMULATOR/
 │   │   ├── FUs/                 # Functional Units (ALU, FPU, DataPath)
 │   │   ├── helpers/             # Shared utility modules
 │   │   ├── lib/                 # Compiled shared libraries (.so)
-│   │   ├── parsing/             # Segment mapper, control unit, and instruction parsers
-│   │   └── program_cache/       # Program layout cache
+│   │   └── parsing/             # Segment mapper, control unit, and instruction parsers
 │   ├── __init__.py              # Public API exports (Interpreter, ExitCode)
 │   ├── exit_codes.py            # ExitCodes enum class holder
 │   └── interpreter.py           # Program's core runner class

@@ -580,6 +580,26 @@ class TestPrintSection:
         assert "positive_var: 0x64" in captured.out
         assert "negative_var: 0xffffffffffffffce" in captured.out
 
+    def test_worker_thread_exception_is_propagated(self, control_unit, monkeypatch):
+        monkeypatch.setattr(cu_module, "TOTAL_THREADS", 2)
+        section = {
+            f"var_{i}": {
+                "size": 4,
+                "addresses": [0x1000 + i * 4],
+            }
+            for i in range(4)
+        }
+
+        def fake_read_bytes(addr, size):
+            if addr == 0x1008:
+                raise MemoryError("simulated unmapped page")
+            return b"\x00" * size
+
+        control_unit.memory.read_bytes.side_effect = fake_read_bytes
+
+        with pytest.raises(MemoryError, match="simulated unmapped page"):
+            control_unit._fetch_section_values(section, list(section.keys()), 16)
+
     def test_preserves_original_variable_order_in_output(self, control_unit, capsys):
         store = {}
         section = {}

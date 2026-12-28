@@ -77,7 +77,7 @@ def main() -> None:
     Main function to initialize and run the assembly interpreter.
 
     Requires an assembly file path as the first command-line argument (or prompts
-    interactively if omitted or missing).
+    interactively only if the argument is omitted).
 
     CLI Usage:
         python main.py <path-to-assembly-file> [flags] [-- program-args...]
@@ -119,7 +119,13 @@ def main() -> None:
                 file=sys.stderr,
             )
             sys.exit(2)
-        file = first_arg if valid_file(first_arg) else get_file()
+        if not os.path.isfile(first_arg):
+            print(
+                f"Error: assembly file not found: '{first_arg}'.",
+                file=sys.stderr,
+            )
+            sys.exit(2)
+        file = first_arg
 
     try:
         # flags is [debugging, strict_mode]

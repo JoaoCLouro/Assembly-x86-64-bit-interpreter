@@ -83,6 +83,7 @@ uint8_t *decompose_address (Table *CR3, uint64_t v_addr, uint8_t create_page)
     if (!CR3->entries[pml4_idx]) {
         if (!create_page) return NULL;
         CR3->entries[pml4_idx] = calloc(1, sizeof(Table));
+        if (!CR3->entries[pml4_idx]) return NULL;
     }
     Table *pdpt = (Table*)CR3->entries[pml4_idx];
 
@@ -90,6 +91,7 @@ uint8_t *decompose_address (Table *CR3, uint64_t v_addr, uint8_t create_page)
     if (!pdpt->entries[pdpt_idx]) {
         if (!create_page) return NULL;
         pdpt->entries[pdpt_idx] = calloc(1, sizeof(Table));
+        if (!pdpt->entries[pdpt_idx]) return NULL;
     }
     Table *pd = (Table*)pdpt->entries[pdpt_idx];
 
@@ -97,6 +99,7 @@ uint8_t *decompose_address (Table *CR3, uint64_t v_addr, uint8_t create_page)
     if (!pd->entries[pd_idx]) {
         if (!create_page) return NULL;
         pd->entries[pd_idx] = calloc(1, sizeof(Table));
+        if (!pd->entries[pd_idx]) return NULL;
     }
     Table *pt = (Table*)pd->entries[pd_idx];
 
@@ -104,6 +107,7 @@ uint8_t *decompose_address (Table *CR3, uint64_t v_addr, uint8_t create_page)
     if (!pt->entries[pt_idx]) {
         if (!create_page) return NULL;
         pt->entries[pt_idx] = calloc(1, PAGE_SIZE);
+        if (!pt->entries[pt_idx]) return NULL;
     }
     uint8_t *page_addr = (uint8_t*)pt->entries[pt_idx];
 

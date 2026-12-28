@@ -14,8 +14,8 @@ struct Table {
 };
 
 // --- Prototypes ---
-static int write_block (Table* table, uint64_t v_addr, uint8_t *data, uint8_t size, uint8_t create_page);
-static int read_block (Table* table, uint64_t v_addr, uint8_t *buffer, uint8_t size);
+static int write_block (Table* table, uint64_t v_addr, uint8_t *data, size_t size, uint8_t create_page);
+static int read_block (Table* table, uint64_t v_addr, uint8_t *buffer, size_t size);
 static void free_recursive (Table* table, int level);
 
 
@@ -83,6 +83,7 @@ uint8_t *decompose_address (Table *CR3, uint64_t v_addr, uint8_t create_page)
     if (!CR3->entries[pml4_idx]) {
         if (!create_page) return NULL;
         CR3->entries[pml4_idx] = calloc(1, sizeof(Table));
+        if (!CR3->entries[pml4_idx]) return NULL;
     }
     Table *pdpt = (Table*)CR3->entries[pml4_idx];
 
@@ -90,6 +91,7 @@ uint8_t *decompose_address (Table *CR3, uint64_t v_addr, uint8_t create_page)
     if (!pdpt->entries[pdpt_idx]) {
         if (!create_page) return NULL;
         pdpt->entries[pdpt_idx] = calloc(1, sizeof(Table));
+        if (!pdpt->entries[pdpt_idx]) return NULL;
     }
     Table *pd = (Table*)pdpt->entries[pdpt_idx];
 
@@ -97,6 +99,7 @@ uint8_t *decompose_address (Table *CR3, uint64_t v_addr, uint8_t create_page)
     if (!pd->entries[pd_idx]) {
         if (!create_page) return NULL;
         pd->entries[pd_idx] = calloc(1, sizeof(Table));
+        if (!pd->entries[pd_idx]) return NULL;
     }
     Table *pt = (Table*)pd->entries[pd_idx];
 
@@ -104,6 +107,7 @@ uint8_t *decompose_address (Table *CR3, uint64_t v_addr, uint8_t create_page)
     if (!pt->entries[pt_idx]) {
         if (!create_page) return NULL;
         pt->entries[pt_idx] = calloc(1, PAGE_SIZE);
+        if (!pt->entries[pt_idx]) return NULL;
     }
     uint8_t *page_addr = (uint8_t*)pt->entries[pt_idx];
 
@@ -111,7 +115,7 @@ uint8_t *decompose_address (Table *CR3, uint64_t v_addr, uint8_t create_page)
 }
 
 
-int write_mem (Table* table, uint64_t v_addr, uint8_t *data, uint8_t size, uint8_t create_page)
+int write_mem (Table* table, uint64_t v_addr, uint8_t *data, size_t size, uint8_t create_page)
 {
     if (size == 1)
     {
@@ -138,7 +142,7 @@ int write_mem (Table* table, uint64_t v_addr, uint8_t *data, uint8_t size, uint8
  * If set to 0, the function will not create new pages and will return without writing if the target page does not exist.
  * If set to 1, the function will create new pages as needed to accommodate the write operation.
  */
-static int write_block (Table* table, uint64_t v_addr, uint8_t *data, uint8_t size, uint8_t create_page)
+static int write_block (Table* table, uint64_t v_addr, uint8_t *data, size_t size, uint8_t create_page)
 {
     size_t written = 0;
     while (written < size)
@@ -158,7 +162,7 @@ static int write_block (Table* table, uint64_t v_addr, uint8_t *data, uint8_t si
     return 0;
 }
 
-int read_mem (Table* table, uint64_t v_addr, uint8_t *buffer, uint8_t size)
+int read_mem (Table* table, uint64_t v_addr, uint8_t *buffer, size_t size)
 {
     if (size == 1)
     {
@@ -181,7 +185,7 @@ int read_mem (Table* table, uint64_t v_addr, uint8_t *buffer, uint8_t size)
  * @param size Size of the data block to be read in bytes
  * @return 0 on success, 1 if any part of the read operation encounters an unmapped address (Segmentation Fault)
  */
-static int read_block (Table* table, uint64_t v_addr, uint8_t *buffer, uint8_t size)
+static int read_block (Table* table, uint64_t v_addr, uint8_t *buffer, size_t size)
 {
     size_t read = 0;
     while (read < size)

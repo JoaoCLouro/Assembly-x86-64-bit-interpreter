@@ -55,7 +55,7 @@ EXPORT void free_table(Table* table);
  * If set to 0, the function will not create new pages and will return without writing if the target page does not exist.
  * If set to 1, the function will create new pages as needed to accommodate the write operation.
  */
-EXPORT int write_mem(Table* table, uint64_t v_addr, uint8_t *data, uint8_t size, uint8_t create_page);
+EXPORT int write_mem(Table* table, uint64_t v_addr, uint8_t *data, size_t size, uint8_t create_page);
 
 /**
  * @brief Reads bytes from virtual memory.
@@ -71,6 +71,6 @@ EXPORT int write_mem(Table* table, uint64_t v_addr, uint8_t *data, uint8_t size,
  * @warning Uses 1 to signal a bad address to read and 0 to signal a success
  * @warning This function assumes that the data block does not exceed the maximum size of the virtual address space.
  */
-EXPORT int read_mem(Table* table, uint64_t v_addr, uint8_t *result, uint8_t size);
+EXPORT int read_mem(Table* table, uint64_t v_addr, uint8_t *result, size_t size);
 
 #endif // MEMORY_ENG_H

@@ -1418,6 +1418,17 @@ class TestFaultsAndExits:
         assert d.step() == first and d.run_chunk(5) == first
         assert cu.steps == steps
 
+    def test_cpu_exit_with_an_exit_code_enum(self):
+        from interpreter.exit_codes import ExitCode
+
+        cu = FakeControlUnit(on_rip={2: acts(dbg.CPUExit(ExitCode.INVALID_SYSCALL))})
+        d = Debugger(cu)
+        stop = d.continue_execution()
+        assert stop.reason is StopReason.EXITED
+        assert stop.exit_code == int(ExitCode.INVALID_SYSCALL)
+        assert stop.exit_name == "INVALID_SYSCALL"
+        assert d.done and not cu.finished
+
     def test_system_exit_with_a_number(self):
         cu = FakeControlUnit(on_rip={2: acts(SystemExit(3))})
         d = Debugger(cu)

@@ -56,8 +56,8 @@ class Data_Memory:
 
         # Setup C types as usable types in python
         # Matches execution/include/memory_eng.h:
-        #   int write_mem(Table*, uint64_t v_addr, uint8_t *data, uint8_t size, uint8_t create_page)
-        #   int read_mem(Table*, uint64_t v_addr, uint8_t *result, uint8_t size)
+        #   int write_mem(Table*, uint64_t v_addr, uint8_t *data, size_t size, uint8_t create_page)
+        #   int read_mem(Table*, uint64_t v_addr, uint8_t *result, size_t size)
         self.lib.table_init.restype = ctypes.c_void_p
         self.lib.free_table.argtypes = [ctypes.c_void_p]
         self.lib.write_mem.argtypes = [
@@ -66,7 +66,7 @@ class Data_Memory:
             ctypes.POINTER(
                 ctypes.c_uint8
             ),  # data buffer (was mistakenly a bare c_uint8)
-            ctypes.c_uint8,  # size
+            ctypes.c_size_t,  # size
             ctypes.c_uint8,  # create_page
         ]
         self.lib.write_mem.restype = ctypes.c_int
@@ -74,7 +74,7 @@ class Data_Memory:
             ctypes.c_void_p,
             ctypes.c_uint64,
             ctypes.POINTER(ctypes.c_uint8),  # result buffer
-            ctypes.c_uint8,  # size
+            ctypes.c_size_t,  # size
         ]
         self.lib.read_mem.restype = ctypes.c_int
 
@@ -109,12 +109,15 @@ class Data_Memory:
         :rtype: bytes
         :raises MemoryError: If the read operation fails (e.g., due to a segmentation fault)
         """
+        if size < 0:
+            raise ValueError(f"size must be non-negative, got {size}")
+
         # Python types to C types conversions and buffer allocation
         buffer = (ctypes.c_uint8 * size)()  # Create a buffer to hold the read bytes
         c_addr: ctypes.c_uint64 = ctypes.c_uint64(addr)  # Convert address to C type
-        c_size: ctypes.c_uint8 = ctypes.c_uint8(
+        c_size: ctypes.c_size_t = ctypes.c_size_t(
             size
-        )  # Convert size to C type (uint8_t per memory_eng.h)
+        )  # Convert size to C type (size_t per memory_eng.h)
 
         if (
             self.lib.read_mem(self.table, c_addr, buffer, c_size) == 1
@@ -129,31 +132,34 @@ class Data_Memory:
         Writes a byte representation of the desired data with a specific size in a specific address/addresses.\n
         Uses the write_mem function from the c script to write the value to memory.\n
         If the write operation fails (e.g., due to a segmentation fault), raises a MemoryError.
-        Uses a helper function to ensure that the data being written has the correct number of bytes for the specified size, padding with zeros if necessary.
+        The data must contain exactly 'size' bytes; mismatched lengths raise ValueError instead of being silently truncated or padded.
         Has a flag to indicate if pages should be created if they don't exist, which affects the behavior of the write operation in case of unmapped addresses.
 
         :param addr: address to start writing to.
         :type addr: int
         :param size: size of the data to write: [1,2,4,8] bytes
         :type size: int
-        :param data: data to write
+        :param data: data to write (must be exactly 'size' bytes long)
         :type data: bytes
         :param create_page: flag to indicate if pages should be created if they don't exist (default is True)
         :type create_page: bool
+        :raises ValueError: If the length of 'data' does not match 'size'
         :raises MemoryError: If the write operation encounters an unmapped address (Segmentation Fault
         """
+        if size < 0:
+            raise ValueError(f"size must be non-negative, got {size}")
+
         # Verify data correctness
-        if not self.valid_data_length(data, size):
-            data = self.get_valid_data(data, size)
+        data = self.get_valid_data(data, size)
 
         # Python types to C types conversions and buffer allocation
         c_data = (ctypes.c_uint8 * size).from_buffer_copy(
             data
         )  # Convert data to a C array
         c_addr: ctypes.c_uint64 = ctypes.c_uint64(addr)  # Convert address to C type
-        c_size: ctypes.c_uint8 = ctypes.c_uint8(
+        c_size: ctypes.c_size_t = ctypes.c_size_t(
             size
-        )  # Convert size to C type (uint8_t per memory_eng.h)
+        )  # Convert size to C type (size_t per memory_eng.h)
 
         if (
             self.lib.write_mem(
@@ -183,17 +189,23 @@ class Data_Memory:
 
     def get_valid_data(self, data: bytes, size: int) -> bytes:
         """
-        Returns a copy of data with the correct amount of explicit bytes.\n
-        If any bytes are not explicitly written, writes them as a 0 at the end of the data, for each missing bytes.
+        Validates that 'data' contains exactly 'size' bytes and returns it.\n
+        Mismatched input is rejected instead of being silently truncated or padded,
+        which could otherwise discard bytes or write unintended zeros.
 
         :param data: Byte representation of the data to write.
         :type data: bytes
         :param size: Number of bytes to write
         :type size: int
-        :return: Full data with all implicit bytes written out
+        :return: The validated data
         :rtype: bytes
+        :raises ValueError: If the length of 'data' does not match 'size'
         """
-        return data[:size].ljust(size, b"\x00")
+        if len(data) != size:
+            raise ValueError(
+                f"Data length mismatch: expected {size} bytes, got {len(data)}"
+            )
+        return data
 
     # --------------------------------------------
     #  STACK OPERATIONS (fixed 8 bytes per entry)
@@ -222,7 +234,7 @@ class Data_Memory:
 
         # Ensure the value is exactly 8 bytes, padding with zeros if necessary
         if len(value) < 8:
-            value = self.get_valid_data(value, 8)
+            value = value.ljust(8, b"\x00")
 
         # stack grows downward
         self.registers.write_reg("rsp", rsp - 0x8)

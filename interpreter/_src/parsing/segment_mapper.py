@@ -147,7 +147,7 @@ class Segment_Mapper:
         # List for usable memory initialization
         self.memory_list = []
         for line in program_lines:
-            code_part: str = line.split(";")[0].strip()
+            code_part: str = Storage.strip_comment(line).strip()
             tokens: list[str] = re.findall(TOKENS_PATTERN, code_part)
             tokens = [
                 token for token in tokens if not re.match(ELEMENTS_TO_SKIP, token)
@@ -164,8 +164,13 @@ class Segment_Mapper:
         """
         # Pointers for lines of usable memory and address at use from a Data_memory object
         index: int = 0
-        current_rip: Address = RODATA_BASE
-        while index < self.rip:
+        section_pointers: dict[str, Address] = {
+            "rodata": RODATA_BASE,
+            "data": DATA_BASE,
+            "bss": BSS_BASE,
+        }
+        current_section: str | None = None
+        while index < len(self.memory_list):
             tokens = self.memory_list[index]
 
             # Just for prevention
@@ -173,28 +178,29 @@ class Segment_Mapper:
                 index += 1
                 continue
 
-            if tokens[0] == "section":
-                section_name: str = tokens[1]
-                if (
-                    section_name.lstrip(".") == "rodata"
-                    or section_name.lstrip(".") == "data"
-                ):
-                    if section_name.lstrip(".") == "rodata":
-                        current_rip = RODATA_BASE
-                    else:
-                        current_rip = DATA_BASE
-                    current_rip, index = self._load_data(
-                        current_rip, index, section_name.lstrip(".")
+            if tokens[0] == "section" and len(tokens) > 1:
+                section_name: str = tokens[1].lstrip(".")
+                current_section = section_name
+                if section_name in ("rodata", "data"):
+                    section_pointers[section_name], index = self._load_data(
+                        section_pointers[section_name], index, section_name
                     )
                     continue  # index already points past everything _load_data consumed
-                elif section_name.lstrip(".") == "bss":
-                    current_rip = BSS_BASE
-                    current_rip, index = self._load_bss(current_rip, index)
+                elif section_name == "bss":
+                    section_pointers["bss"], index = self._load_bss(
+                        section_pointers["bss"], index
+                    )
                     continue  # index already points past everything _load_bss consumed
-                elif section_name.lstrip(".") == "text":
-                    return
+                index += 1
+                continue
 
-            elif Segment_Mapper._is_constant_declaration(tokens):
+            # Code instructions inside .text are handled by _load_text/fetch_labels,
+            # not by the data-section parser.
+            if current_section == "text":
+                index += 1
+                continue
+
+            if Segment_Mapper._is_constant_declaration(tokens):
                 self._load_constant(tokens, index)
             index += 1
 
@@ -249,14 +255,23 @@ class Segment_Mapper:
 
             elif not self._data_format_validation(tokens, index, section):
                 sys.exit(ExitCode.DATA_FORMAT_ERROR)
-            elif "times" in tokens:
-                current_rip = self._load_timed_data(tokens, section, current_rip)
-            elif len(tokens) > 3 or Segment_Mapper._any_string(tokens[2:]):
-                current_rip = self._load_multiple_data(
-                    formatted_tokens, section, current_rip, raw_line=tokens
-                )
             else:
-                current_rip = self._load_single_data(tokens, section, current_rip)
+                try:
+                    if "times" in tokens:
+                        current_rip = self._load_timed_data(
+                            tokens, section, current_rip
+                        )
+                    elif len(tokens) > 3 or Segment_Mapper._any_string(tokens[2:]):
+                        current_rip = self._load_multiple_data(
+                            formatted_tokens, section, current_rip, raw_line=tokens
+                        )
+                    else:
+                        current_rip = self._load_single_data(
+                            tokens, section, current_rip
+                        )
+                except ValueError as e:
+                    print(f"INVALID {section.upper()} DECLARATION AT LINE {index}: {e}")
+                    sys.exit(ExitCode.DATA_FORMAT_ERROR)
             index += 1
 
         return current_rip, index
@@ -318,7 +333,9 @@ class Segment_Mapper:
             return False
 
             # 5. Fast value checks
-        if not all(self._is_valid_value(val) for val in line[2:]):
+        if not all(
+            self._is_valid_value(val) or self.is_constant(val) for val in line[2:]
+        ):
             print(f"INVALID {section.upper()} VALUE DECLARATION AT LINE {index}.")
             return False
         return True
@@ -368,24 +385,13 @@ class Segment_Mapper:
         # size declaration of the variable
         number_of_bytes: int = SIZE_DIRECTIVES[line[3]][0]
         # total number of bytes to allocate
-        size: int = number_of_bytes * times
+        size: int = Segment_Mapper._validated_allocation_size(times, number_of_bytes)
 
         addresses: list[Address] = self._define_segment(
             section, line[0].strip(":"), size, current_rip
         )
 
-        raw_val = self._resolve_operand_value(line[4])
-        if self.is_constant(line[4]):
-            init_val: int | str = (
-                ord(raw_val)
-                if isinstance(raw_val, str) and len(raw_val) == 1
-                else raw_val
-            )
-        elif isinstance(raw_val, str) and Segment_Mapper._is_quoted_string(raw_val):
-            unquoted = Segment_Mapper._parse_string_elem(raw_val)
-            init_val = ord(unquoted) if len(unquoted) == 1 else unquoted
-        else:
-            init_val = raw_val
+        init_val: int | str = self._resolve_initial_value(line[4])
 
         Segment_Mapper._write_section_to_memory(
             self.memory, times, number_of_bytes, addresses, current_rip, value=init_val
@@ -428,32 +434,50 @@ class Segment_Mapper:
         # strings (e.g. '123') are stored as ASCII bytes rather than integers.
         # When raw_line is omitted, fall back to inspecting line[2:] directly
         # for compatibility with callers passing quote-stripped tokens.
-        entries: list[tuple[str, bool]] = []
+        entries: list[tuple[int | str, bool]] = []
         if raw_line is not None:
             for val, raw_val in zip(line[2:], raw_line[2:], strict=True):
-                entries.append((val, Segment_Mapper._is_quoted_string(raw_val)))
+                if Segment_Mapper._is_quoted_string(raw_val):
+                    entries.append((val, True))
+                elif self.is_constant(val):
+                    resolved = self._resolve_operand_value(val)
+                    if isinstance(resolved, str) and len(resolved) == 1:
+                        resolved = ord(resolved)
+                    entries.append((resolved, isinstance(resolved, str)))
+                elif Segment_Mapper._is_numeric(val):
+                    entries.append((val, False))
+                else:
+                    entries.append((val, True))
         else:
             for val in line[2:]:
                 is_quoted = Segment_Mapper._is_quoted_string(val)
                 parsed_val = (
                     Segment_Mapper._parse_string_elem(val) if is_quoted else val
                 )
-                entries.append((parsed_val, is_quoted))
+                if not is_quoted and self.is_constant(parsed_val):
+                    resolved = self._resolve_operand_value(parsed_val)
+                    if isinstance(resolved, str) and len(resolved) == 1:
+                        resolved = ord(resolved)
+                    entries.append((resolved, isinstance(resolved, str)))
+                elif not is_quoted and Segment_Mapper._is_numeric(parsed_val):
+                    entries.append((parsed_val, False))
+                else:
+                    entries.append((parsed_val, True))
 
         # Total size must count each string CHARACTER as its own byte-slot,
         # not each string TOKEN as a single number_of_bytes-sized slot.
         size: int = 0
-        for value, is_quoted in entries:
-            if not is_quoted and Segment_Mapper._is_numeric(value):
-                size += number_of_bytes
+        for value, is_string_slot in entries:
+            if is_string_slot:
+                size += len(str(value))
             else:
-                size += len(value)
+                size += number_of_bytes
 
         # Initializes the new entry on the correct section
         self._define_segment(section, line[0].strip(":"), size, current_rip)
 
-        for value, is_quoted in entries:
-            if not is_quoted and Segment_Mapper._is_numeric(value):
+        for value, is_string_slot in entries:
+            if not is_string_slot:
                 Segment_Mapper._write_section_to_memory(
                     self.memory,
                     1,
@@ -464,7 +488,7 @@ class Segment_Mapper:
                 )
                 current_rip += number_of_bytes
             else:
-                for ch in value:
+                for ch in str(value):
                     # Pass ord(ch) so digit chars like '5' write ASCII 0x35
                     # instead of being parsed by int(ch, 0) into 0x05.
                     Segment_Mapper._write_section_to_memory(
@@ -472,6 +496,18 @@ class Segment_Mapper:
                     )
                     current_rip += 1
         return current_rip
+
+    def _resolve_initial_value(self, token: str) -> int | str:
+        """Resolve a constant or quoted-string initializer for a data variable."""
+        if self.is_constant(token):
+            value = self._resolve_operand_value(token)
+            if isinstance(value, str) and len(value) == 1:
+                return ord(value)
+            return value
+        if Segment_Mapper._is_quoted_string(token):
+            unquoted = Segment_Mapper._parse_string_elem(token)
+            return ord(unquoted) if len(unquoted) == 1 else unquoted
+        return token
 
     def _load_single_data(
         self, line: list[str], section: str, current_rip: Address
@@ -495,7 +531,12 @@ class Segment_Mapper:
         )
 
         Segment_Mapper._write_section_to_memory(
-            self.memory, 1, number_of_bytes, addresses, current_rip, value=line[2]
+            self.memory,
+            1,
+            number_of_bytes,
+            addresses,
+            current_rip,
+            value=self._resolve_initial_value(line[2]),
         )
         current_rip += size
         return current_rip
@@ -588,7 +629,13 @@ class Segment_Mapper:
                 # plain reserve form: [label, size_spec, count]
                 number_of_bytes: int = SIZE_DIRECTIVES[tokens[1]][0]
 
-            size: int = number_of_bytes * times
+            try:
+                size: int = Segment_Mapper._validated_allocation_size(
+                    times, number_of_bytes
+                )
+            except ValueError as e:
+                print(f"INVALID BSS DECLARATION AT LINE {index}: {e}")
+                sys.exit(ExitCode.BSS_FORMAT_ERROR)
             if not Segment_Mapper._exists_in_section(label, self.bss_segment):
                 self.bss_segment[label] = {"size": size, "addresses": []}
 
@@ -1271,6 +1318,22 @@ class Segment_Mapper:
         is_initialized = SIZE_DIRECTIVES[specifier][1]
         return is_initialized if section in ("data", "rodata") else not is_initialized
 
+    # Upper bound for a single data/bss declaration to prevent accidental or
+    # malicious multi-gigabyte allocations from an assembly file.
+    MAX_SECTION_BYTES: int = 64 * 1024 * 1024
+
+    @staticmethod
+    def _validated_allocation_size(times: int, number_of_bytes: int) -> int:
+        if times <= 0:
+            raise ValueError(f"count must be positive, got {times}")
+        total = times * number_of_bytes
+        if total > Segment_Mapper.MAX_SECTION_BYTES:
+            raise ValueError(
+                f"allocation of {total} bytes exceeds limit "
+                f"of {Segment_Mapper.MAX_SECTION_BYTES} bytes"
+            )
+        return total
+
     @staticmethod
     def _write_section_to_memory(
         memory: Data_Memory,
@@ -1282,6 +1345,10 @@ class Segment_Mapper:
     ) -> None:
         """
         Writes a section to memory with a given initial value.
+
+        Integer values are range-checked against the declared width and
+        encoded as two's complement (negative values included). Non-numeric
+        strings are encoded as UTF-8 and must fit the declared width.
 
         :param memory: Data_Memory object used to hold the program's memory
         :type memory: Data_Memory
@@ -1295,25 +1362,36 @@ class Segment_Mapper:
         :type current_rip: Address
         :param value: initial value to write into the section
         :type value: int | str
+        :raises ValueError: If value does not fit the declared width
         """
-        byte_value: bytes
-        try:
-            # base=0 makes int() auto-detect 0x/0o/0b prefixes (and still
-            # parses plain decimal strings normally) - plain int(value)
-            # raises ValueError on a hex literal like "0x0a", which was
-            # silently falling through to the string-encoding fallback
-            # below and writing the literal characters '0','x','0','a'
-            # instead of the intended single byte 0x0a. int(x, 0) requires
-            # a str, not an int, hence the isinstance check (value defaults
-            # to the int 0 for BSS's always-uninitialized writes).
-            parsed = value if isinstance(value, int) else int(value, 0)
-            byte_value = parsed.to_bytes(specifier, "little")
-            for i in range(times):
-                memory.write_bytes(current_rip + i * specifier, byte_value, specifier)
-        except ValueError:
-            byte_value = (str(value).encode())[:specifier].ljust(specifier, b"\x00")
-            for i in range(times):
-                memory.write_bytes(current_rip + i * specifier, byte_value, specifier)
+        parsed: int | None
+        if isinstance(value, int):
+            parsed = value
+        else:
+            text = value.strip()
+            try:
+                if text.lower().startswith(("0x", "+0x", "-0x", "0b", "0o")):
+                    parsed = int(text, 0)
+                else:
+                    parsed = int(text, 10)
+            except ValueError:
+                parsed = None
+
+        if parsed is not None:
+            bits = specifier * 8
+            min_value = -(1 << (bits - 1))
+            max_value = (1 << bits) - 1
+            if not min_value <= parsed <= max_value:
+                raise ValueError(f"value {parsed} does not fit in {specifier} byte(s)")
+            byte_value = (parsed & max_value).to_bytes(specifier, "little")
+        else:
+            encoded = str(value).encode("utf-8")
+            if len(encoded) > specifier:
+                raise ValueError(f"string {value!r} is longer than {specifier} byte(s)")
+            byte_value = encoded.ljust(specifier, b"\x00")
+
+        for i in range(times):
+            memory.write_bytes(current_rip + i * specifier, byte_value, specifier)
 
     @staticmethod
     def _valid_variable_name(name: str) -> bool:

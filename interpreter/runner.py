@@ -77,7 +77,7 @@ def main() -> None:
     Main function to initialize and run the assembly interpreter.
 
     Requires an assembly file path as the first command-line argument (or prompts
-    interactively if omitted or missing).
+    interactively only if the argument is omitted).
 
     CLI Usage:
         python main.py <path-to-assembly-file> [flags] [-- program-args...]
@@ -119,7 +119,13 @@ def main() -> None:
                 file=sys.stderr,
             )
             sys.exit(2)
-        file = first_arg if valid_file(first_arg) else get_file()
+        if not os.path.isfile(first_arg):
+            print(
+                f"Error: assembly file not found: '{first_arg}'.",
+                file=sys.stderr,
+            )
+            sys.exit(2)
+        file = first_arg
 
     try:
         # flags is [debugging, strict_mode]
@@ -153,6 +159,11 @@ def main() -> None:
 
     if debugging:
         debugger: Debugger = Debugger(cpu)
+        try:
+            with open(file, encoding="utf-8") as source_file:
+                debugger.attach_source(source_file.read())
+        except OSError:
+            pass  # debugger falls back to the parsed lines
         debug_cli: DebugCLI = DebugCLI(debugger)
         debug_cli.run()
     else:
@@ -164,6 +175,11 @@ def main() -> None:
 
         if output_path is not None:
             export_state(output_path, state, exit_code)
+
+        # Surface the interpreter's runtime exit status to the host process.
+        # Without this, failures (bad instruction, divide by zero, guest exit
+        # status, ...) are only printed and the CLI still exits 0.
+        sys.exit(int(exit_code))
 
 
 def get_file() -> str:
@@ -360,8 +376,12 @@ def export_state(path: str, state: dict[str, int | str], exit_code: ExitCode) ->
         print(f"Invalid output path! Parent directory does not exist: {parent_dir}")
         return
 
-    with open(path, "w", encoding="utf-8") as file:
-        json.dump(state, file, indent=4)
+    try:
+        with open(path, "w", encoding="utf-8") as file:
+            json.dump(state, file, indent=4)
+    except OSError as exc:
+        print(f"Failed to export state to {path}: {exc}", file=sys.stderr)
+        return
     print(f"State exported to {path}")
 
 

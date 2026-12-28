@@ -24,7 +24,7 @@ from _pytest.monkeypatch import MonkeyPatch
 
 from interpreter._src.bridges.syscall import SyscallSignal
 from interpreter._src.parsing import control_unit as cu_module
-from interpreter._src.parsing.control_unit import Control_Unit, CPUException
+from interpreter._src.parsing.control_unit import Control_Unit, CPUException, CPUExit
 from interpreter._src.parsing.instruction_parser import Operand
 from interpreter.exit_codes import ExitCode
 
@@ -233,7 +233,7 @@ class TestFetch:
         control_unit.text_section = [[]]
         control_unit.rip = 0
 
-        with pytest.raises(SystemExit) as exc_info:
+        with pytest.raises(CPUExit) as exc_info:
             control_unit._fetch()
 
         assert exc_info.value.code == ExitCode.SOFTWARE_ERROR
@@ -255,7 +255,7 @@ class TestFetch:
         control_unit.op1.set("rax", 1, 0, 8)
         control_unit.op2.clear()  # only 1 valid operand, expected 2
 
-        with pytest.raises(SystemExit) as exc_info:
+        with pytest.raises(CPUExit) as exc_info:
             control_unit._fetch()
 
         assert exc_info.value.code == ExitCode.INVALID_INSTRUCTION_SYNTAX
@@ -269,7 +269,7 @@ class TestFetch:
         control_unit.rip = 0
         control_unit.instruction_parser.parse.side_effect = SyntaxError("bad syntax")
 
-        with pytest.raises(SystemExit) as exc_info:
+        with pytest.raises(CPUExit) as exc_info:
             control_unit._fetch()
 
         assert exc_info.value.code == ExitCode.INVALID_INSTRUCTION_SYNTAX
@@ -280,7 +280,7 @@ class TestFetch:
         control_unit.rip = 0
         control_unit.instruction_parser.parse.side_effect = ValueError("bad value")
 
-        with pytest.raises(SystemExit) as exc_info:
+        with pytest.raises(CPUExit) as exc_info:
             control_unit._fetch()
 
         assert exc_info.value.code == ExitCode.INVALID_INSTRUCTION_SYNTAX
@@ -304,7 +304,7 @@ class TestExecute:
         control_unit.current_fu = "cpu"
         control_unit.syscall.syscall.return_value = SyscallSignal.UNKNOWN
 
-        with pytest.raises(SystemExit) as exc_info:
+        with pytest.raises(CPUExit) as exc_info:
             control_unit._execute("syscall")
 
         assert exc_info.value.code == ExitCode.INVALID_SYSCALL
@@ -387,7 +387,7 @@ class TestExecute:
         control_unit.current_fu = "alu"
         control_unit.alu.execute.side_effect = RuntimeError("bad op")
 
-        with pytest.raises(SystemExit) as exc_info:
+        with pytest.raises(CPUExit) as exc_info:
             control_unit._execute("add")
 
         assert exc_info.value.code == ExitCode.INVALID_INSTRUCTION_SYNTAX
@@ -417,7 +417,7 @@ class TestStep:
         control_unit.text_section = []
         control_unit.rip = 0
 
-        with pytest.raises(SystemExit) as exc_info:
+        with pytest.raises(CPUExit) as exc_info:
             control_unit._step()
 
         assert exc_info.value.code == ExitCode.NO_EXIT_FOUND
@@ -444,7 +444,7 @@ class TestStep:
         control_unit.text_section = [["totally_bogus"]]
         control_unit.rip = 0
 
-        with pytest.raises(SystemExit) as exc_info:
+        with pytest.raises(CPUExit) as exc_info:
             control_unit._step()
 
         assert exc_info.value.code == ExitCode.INVALID_OR_UNSUPPORTED_INSTRUCTION
@@ -485,6 +485,34 @@ class TestRun:
 
         assert call_count["n"] == 3
 
+    def test_run_propagates_guest_exit_status_from_system_exit(
+        self, control_unit, monkeypatch, capsys
+    ):
+        control_unit.rip = -1
+        control_unit.registers.read_trap_flag.return_value = 0
+
+        def raising_step(self):
+            raise SystemExit(42)
+
+        monkeypatch.setattr(type(control_unit), "_step", raising_step)
+
+        assert control_unit.run() == 42
+        assert "Exit due to" not in capsys.readouterr().out
+
+    def test_run_reports_internal_exit_code_from_system_exit(
+        self, control_unit, monkeypatch, capsys
+    ):
+        control_unit.rip = -1
+        control_unit.registers.read_trap_flag.return_value = 0
+
+        def raising_step(self):
+            raise SystemExit(ExitCode.INVALID_SYSCALL)
+
+        monkeypatch.setattr(type(control_unit), "_step", raising_step)
+
+        assert control_unit.run() == ExitCode.INVALID_SYSCALL
+        assert "Exit due to INVALID_SYSCALL" in capsys.readouterr().out
+
     def test_run_catches_exceptions_from_step_and_marks_finished(
         self,
         control_unit: Control_Unit,
@@ -499,10 +527,41 @@ class TestRun:
 
         monkeypatch.setattr(type(control_unit), "_step", raising_step)
 
-        control_unit.run()
+        result = control_unit.run()
 
+        assert result == ExitCode.IRRECOVERABLE_ERROR
         assert control_unit.finished is True
         assert "CPU Exception" in capsys.readouterr().out
+
+    def test_run_returns_internal_exit_raised_as_cpu_exit(
+        self,
+        control_unit: Control_Unit,
+        monkeypatch: MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ):
+        control_unit.rip = -1
+        control_unit.registers.read_trap_flag.return_value = 0
+
+        def raising_step(self):
+            raise CPUExit(ExitCode.INVALID_SYSCALL)
+
+        monkeypatch.setattr(type(control_unit), "_step", raising_step)
+
+        assert control_unit.run() == ExitCode.INVALID_SYSCALL
+        assert "Exit due to" in capsys.readouterr().out
+
+    def test_internal_exit_is_not_a_system_exit(
+        self, control_unit: Control_Unit, instructions_patch
+    ):
+        instructions_patch({})
+        control_unit.text_section = [[]]
+        control_unit.rip = 0
+
+        assert not issubclass(CPUExit, SystemExit)
+        with pytest.raises(CPUExit) as exc_info:
+            control_unit._fetch()
+
+        assert exc_info.value.code == ExitCode.SOFTWARE_ERROR
 
 
 # ---------------------------------------------------------------------------
@@ -543,6 +602,26 @@ class TestPrintSection:
         captured = capsys.readouterr()
         assert "positive_var: 0x64" in captured.out
         assert "negative_var: 0xffffffffffffffce" in captured.out
+
+    def test_worker_thread_exception_is_propagated(self, control_unit, monkeypatch):
+        monkeypatch.setattr(cu_module, "TOTAL_THREADS", 2)
+        section = {
+            f"var_{i}": {
+                "size": 4,
+                "addresses": [0x1000 + i * 4],
+            }
+            for i in range(4)
+        }
+
+        def fake_read_bytes(addr, size):
+            if addr == 0x1008:
+                raise MemoryError("simulated unmapped page")
+            return b"\x00" * size
+
+        control_unit.memory.read_bytes.side_effect = fake_read_bytes
+
+        with pytest.raises(MemoryError, match="simulated unmapped page"):
+            control_unit._fetch_section_values(section, list(section.keys()), 16)
 
     def test_preserves_original_variable_order_in_output(self, control_unit, capsys):
         store = {}

@@ -146,7 +146,8 @@ value = mem.read_bytes(addr, size)
 ```
 
 - `size` must be one of `1, 2, 4, 8`.
-- `write_bytes` pads/truncates `data` to `size` bytes if it doesn't already match.
+- `write_bytes` requires `data` to be exactly `size` bytes long and raises
+  `ValueError` otherwise (it no longer silently truncates or zero-pads).
 - Both raise `MemoryError` on a segmentation fault (unmapped address, depending on
   `create_page`).
 

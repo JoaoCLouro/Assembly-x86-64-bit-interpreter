@@ -160,6 +160,31 @@ class TestSegmentMapperValidation(unittest.TestCase):
             )
         )
 
+    def test_data_format_validation_accepts_known_constant(self):
+        self.mapper.constants["C"] = {"line": 0, "value": 5}
+        self.assertTrue(
+            self.mapper._data_format_validation(["x", "db", "C"], 1, ".data")
+        )
+
+    def test_load_single_data_resolves_constant_initializer(self):
+        self.mapper.memory = MagicMock()
+        self.mapper.constants["C"] = {"line": 0, "value": 5}
+        self.mapper._load_single_data(["x", "db", "C"], "data", 0x600000)
+        self.mapper.memory.write_bytes.assert_called_once_with(0x600000, b"\x05", 1)
+
+    def test_load_multiple_data_resolves_constant_initializer(self):
+        self.mapper.memory = MagicMock()
+        self.mapper.constants["C"] = {"line": 0, "value": 5}
+        tokens = ["vals", "db", "C", "7"]
+        self.mapper._load_multiple_data(tokens, "data", 0x600000, raw_line=tokens)
+        self.assertEqual(
+            self.mapper.memory.write_bytes.call_args_list,
+            [
+                unittest.mock.call(0x600000, b"\x05", 1),
+                unittest.mock.call(0x600001, b"\x07", 1),
+            ],
+        )
+
     @patch.object(Segment_Mapper, "is_constant", return_value=False)
     def test_timed_data_validation(self, mock_is_constant):
         # Base case: Valid label token (no colon) matching target data section rules
@@ -265,6 +290,8 @@ class TestSegmentMapperParsingAndTokenization(unittest.TestCase):
             "db 'string with spaces', 0, 10b",
             "    ; only a comment line",
             "valh: dq 7Ch, 0b1101, -45d",
+            'msg: db "a;b" ; trailing comment',
+            "smsg: db 'x;y'",
         ]
 
         mapper._load_program("dummy.asm")
@@ -278,6 +305,8 @@ class TestSegmentMapperParsingAndTokenization(unittest.TestCase):
         self.assertEqual(
             mapper.memory_list[3], ["valh:", "dq", "7Ch", "0b1101", "-45d"]
         )
+        self.assertEqual(mapper.memory_list[4], ["msg:", "db", '"a;b"'])
+        self.assertEqual(mapper.memory_list[5], ["smsg:", "db", "'x;y'"])
 
 
 class TestSegmentMapperTextAndLabelDiscovery(unittest.TestCase):
@@ -384,9 +413,59 @@ class TestSegmentMapperMemoryWritingAndConstants(unittest.TestCase):
             specifier=2,
             addresses=[0x20],
             current_rip=0x20,
-            value="'XY'",
+            value="-1",
         )
-        mock_mem.write_bytes.assert_called_with(0x20, b"'X", 2)
+        mock_mem.write_bytes.assert_called_with(0x20, b"\xff\xff", 2)
+
+        Segment_Mapper._write_section_to_memory(
+            mock_mem,
+            times=1,
+            specifier=2,
+            addresses=[0x30],
+            current_rip=0x30,
+            value="XY",
+        )
+        mock_mem.write_bytes.assert_called_with(0x30, b"XY", 2)
+
+    def test_write_section_to_memory_rejects_out_of_range_values(self):
+        mock_mem = MagicMock()
+        for value, specifier in [("-129", 1), ("256", 1), ("4294967296", 4)]:
+            with (
+                self.subTest(value=value, specifier=specifier),
+                self.assertRaises(ValueError),
+            ):
+                Segment_Mapper._write_section_to_memory(
+                    mock_mem,
+                    times=1,
+                    specifier=specifier,
+                    addresses=[0x10],
+                    current_rip=0x10,
+                    value=value,
+                )
+        mock_mem.write_bytes.assert_not_called()
+
+    def test_write_section_to_memory_rejects_oversized_string(self):
+        mock_mem = MagicMock()
+        with self.assertRaises(ValueError):
+            Segment_Mapper._write_section_to_memory(
+                mock_mem,
+                times=1,
+                specifier=2,
+                addresses=[0x10],
+                current_rip=0x10,
+                value="abc",
+            )
+
+    def test_validated_allocation_size_rejects_non_positive_and_huge_counts(self):
+        with self.assertRaises(ValueError):
+            Segment_Mapper._validated_allocation_size(-4, 1)
+        with self.assertRaises(ValueError):
+            Segment_Mapper._validated_allocation_size(0, 1)
+        with self.assertRaises(ValueError):
+            Segment_Mapper._validated_allocation_size(
+                Segment_Mapper.MAX_SECTION_BYTES + 1, 1
+            )
+        self.assertEqual(Segment_Mapper._validated_allocation_size(4, 2), 8)
 
     @patch("sys.exit")
     @patch("builtins.print")
@@ -693,6 +772,44 @@ class TestEquParsingAndExecution(unittest.TestCase):
         self.mapper._parse_section()
 
         self.assertEqual(self.mapper.constants["MAX"], {"line": 2, "value": 10})
+
+    def test_parse_section_loads_data_sections_after_text(self):
+        self.mapper.memory_list = [
+            ["section", ".text"],
+            ["_start:"],
+            ["mov", "rax", "1"],
+            ["section", ".data"],
+            ["val:", "dq", "42"],
+            ["section", ".bss"],
+            ["buf:", "resb", "4"],
+        ]
+
+        self.mapper._parse_section()
+
+        self.assertIn("val", self.mapper.data_segment)
+        self.assertIn("buf", self.mapper.bss_segment)
+        self.assertEqual(
+            self.mapper.data_segment["val"]["addresses"],
+            list(range(0x600000, 0x600008)),
+        )
+        self.assertEqual(
+            self.mapper.bss_segment["buf"]["addresses"],
+            [0x700000, 0x700001, 0x700002, 0x700003],
+        )
+
+    def test_parse_section_continues_addresses_across_repeated_sections(self):
+        self.mapper.memory_list = [
+            ["section", ".data"],
+            ["first:", "db", "1"],
+            ["section", ".text"],
+            ["section", ".data"],
+            ["second:", "db", "2"],
+        ]
+
+        self.mapper._parse_section()
+
+        self.assertEqual(self.mapper.data_segment["first"]["addresses"], [0x600000])
+        self.assertEqual(self.mapper.data_segment["second"]["addresses"], [0x600001])
 
     def test_parse_section_loads_standalone_equ_and_skips_empty_lines(self):
         self.mapper.memory_list = [

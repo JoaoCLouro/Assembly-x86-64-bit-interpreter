@@ -1,7 +1,9 @@
 import ctypes
 import os
+import sys
 from collections.abc import Callable
 from enum import Enum
+from typing import NoReturn
 
 from interpreter._paths import LIBSCL_PATH
 
@@ -34,6 +36,8 @@ class Syscall:
     :type registers: Registers_Interface
     :param memory: Memory bridge used to translate simulated addresses to/from bytes
     :type memory: Data_Memory
+    :param open_root: Directory that open(2) paths are confined to (defaults to the current working directory)
+    :type open_root: str | os.PathLike[str] | None
     """
 
     # Simulated file descriptors always available
@@ -54,12 +58,20 @@ class Syscall:
     # simulated memory (open() needs a path but has no length argument).
     MAX_PATH_LEN: int = 4096
 
-    __slots__ = ["lib", "memory", "on_write", "registers"]
+    __slots__ = ["lib", "memory", "on_write", "open_root", "registers"]
 
-    def __init__(self, registers: Registers_Interface, memory: Data_Memory):
+    def __init__(
+        self,
+        registers: Registers_Interface,
+        memory: Data_Memory,
+        open_root: str | os.PathLike[str] | None = None,
+    ):
         self.registers = registers
         self.memory = memory
         self.on_write: Callable[[int, bytes], int] | None = None
+        self.open_root: str = os.path.realpath(
+            os.fspath(open_root) if open_root is not None else os.getcwd()
+        )
 
         # C lib initializer
         # lib/ lives at the project root, one directory up from this file (bridges/)
@@ -133,7 +145,7 @@ class Syscall:
                 result = self.getrandom(rdi, rsi)
                 result_changed = True
             case self.SYS_EXIT:
-                return self.exit()
+                self.exit()
             case _:
                 return SyscallSignal.UNKNOWN
 
@@ -147,6 +159,7 @@ class Syscall:
         Signals the termination of the simulated program.
         """
         return SyscallSignal.EXIT
+
 
     def read(self, fd: int, addr: int, size: int) -> int:
         """
@@ -202,8 +215,10 @@ class Syscall:
 
     def open(self, path_addr: int, flags: int, mode: int) -> int:
         """
-        Opens a real host file. The path is read as a NUL-terminated string
-        out of simulated memory starting at `path_addr`.
+        Opens a real host file within the configured sandbox root. The path is
+        read as a NUL-terminated string out of simulated memory starting at
+        `path_addr`, resolved relative to the sandbox root, and rejected if it
+        escapes that root (via `..`, an absolute path, or a symlink).
 
         :param path_addr: Simulated memory address of the NUL-terminated path string
         :type path_addr: int
@@ -211,12 +226,36 @@ class Syscall:
         :type flags: int
         :param mode: Permission bits used only when O_CREAT is set (e.g. 0o644)
         :type mode: int
-        :return: A real file descriptor (>= 0) on success, or -1 on error
+        :return: A real file descriptor (>= 0) on success, or -1 on error or rejected path
         :rtype: int
         """
         path_bytes = self._read_c_string(path_addr)
-        fd = self.lib.sys_open(path_bytes, flags, mode)
+        resolved_path = self._resolve_open_path(path_bytes)
+        if resolved_path is None:
+            return -1
+        fd = self.lib.sys_open(resolved_path, flags, mode)
         return fd
+
+    def _resolve_open_path(self, path_bytes: bytes) -> bytes | None:
+        """
+        Resolves a guest-supplied path inside the sandbox root. Returns the
+        canonical path as bytes, or None if the path is empty or resolves
+        outside the root.
+        """
+        if not path_bytes:
+            return None
+        try:
+            path = os.fsdecode(path_bytes)
+            root = os.path.realpath(
+                os.fspath(getattr(self, "open_root", None) or os.getcwd())
+            )
+            candidate = path if os.path.isabs(path) else os.path.join(root, path)
+            resolved = os.path.realpath(candidate)
+            if os.path.commonpath([root, resolved]) != root:
+                return None
+        except (OSError, ValueError, TypeError):
+            return None
+        return os.fsencode(resolved)
 
     def close(self, fd: int) -> int:
         """

@@ -612,15 +612,15 @@ static void exec_xor(Info *s)
 }
 
 /**
- * @brief Executes the bitwise NOT instruction, which performs a bitwise NOT operation on the operand and updates the flags based on the result.
+ * @brief Executes the bitwise NOT instruction, which performs a bitwise NOT
+ * operation on the operand without modifying any flags (x86 semantics).
  *
  * @param s Pointer to the Info structure holding all operand, instruction and results info
- * @warning The result of the NOT operation is stored in the result field of the Info structure and the flags are updated based on the result of the operation
+ * @warning The result of the NOT operation is stored in the result field of the Info structure and the flags are left untouched
  */
 static void exec_not(Info *s)
 {
     unsigned long long result = (unsigned long long) ~s->op1_value;
-    flags_update(s, result, 0);
     s->res_value = (long long) result;
 }
 

@@ -1,4 +1,6 @@
+import asyncio
 import re
+from collections.abc import Callable
 from typing import Any, ClassVar
 
 from rich.markup import escape
@@ -10,6 +12,7 @@ from textual.widgets import Input, RichLog, Static
 
 from interpreter._src.parsing.debugger import (
     Command,
+    CommandResult,
     Debugger,
     InvalidCommandError,
     StopReason,
@@ -31,6 +34,21 @@ def _invert_style(style: str) -> str:
     return re.sub(r"#[0-9a-fA-F]{6}\b", lambda m: _invert_hex_color(m.group(0)), style)
 
 
+async def _run_chunks_to_stop(
+    debugger: Debugger,
+    command: Command,
+    on_progress: Callable[[], None] | None = None,
+) -> CommandResult:
+    """Drive run_chunk() to completion while yielding between chunks."""
+    while True:
+        stop = debugger.run_chunk()
+        if on_progress is not None:
+            on_progress()
+        if stop is not None:
+            return debugger.stop_result(command, stop)
+        await asyncio.sleep(0)
+
+
 class DebugCLI(App[None]):
     CSS_PATH = "debug.tcss"
 
@@ -42,6 +60,7 @@ class DebugCLI(App[None]):
         self._light_mode: bool = False
         self._log_entries: list[tuple[str, str]] = []
         self._terminal_entries: list[tuple[str, str]] = []
+        self._execution_running: bool = False
 
     BINDINGS: ClassVar[list[BindingType]] = [
         ("q", "quit", "Quit"),
@@ -254,17 +273,22 @@ class DebugCLI(App[None]):
             self.history_index = -1
             prompt.value = ""
 
-    def on_input_submitted(self, event: Input.Submitted) -> None:
+    async def on_input_submitted(self, event: Input.Submitted) -> None:
         user_input = event.value.strip()
         if not user_input:
             return
 
-        self.command_history.append(user_input)
-        self.history_index = -1
         event.input.value = ""
-
         output_log = self.query_one(".debug_output", RichLog)
         terminal_log = self.query_one(".program_terminal", RichLog)
+        if self._execution_running:
+            self._write_log(
+                "plain", "Program is running; wait for it to stop.", output_log
+            )
+            return
+
+        self.command_history.append(user_input)
+        self.history_index = -1
         self._write_log("prompt", f">>> {user_input}", output_log)
 
         tokens = user_input.lower().split()
@@ -321,8 +345,34 @@ class DebugCLI(App[None]):
                 self._write_terminal("error", msg, terminal_log)
             return
 
-        result = self.debugger.submit(user_input)
+        try:
+            execution = self.debugger.parse(user_input)
+        except InvalidCommandError:
+            result = self.debugger.submit(user_input)
+        else:
+            if (
+                execution.command in (Command.RUN, Command.CONTINUE)
+                and not self.debugger.done
+            ):
+                self._execution_running = True
+                try:
+                    result = await _run_chunks_to_stop(
+                        self.debugger,
+                        execution.command,
+                        on_progress=self.update_panels,
+                    )
+                finally:
+                    self._execution_running = False
+            else:
+                result = self.debugger.execute(execution)
+        self._handle_result(result, output_log, terminal_log)
 
+    def _handle_result(
+        self,
+        result: CommandResult,
+        output_log: RichLog,
+        terminal_log: RichLog,
+    ) -> None:
         if result.command is Command.HELP and result.ok:
             self._set_help_visible(True, output_log)
             return

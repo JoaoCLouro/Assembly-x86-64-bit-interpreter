@@ -112,10 +112,11 @@ RADIX_LABELS = {2: "binary", 8: "octal", 10: "decimal", 16: "hexadecimal"}
 # Debugger._infer_source_map). Anything that does not match makes the debugger
 # fall back to showing the parsed lines instead of guessing.
 COMMENT_MARKERS = (";", "#")
+DEFINE_DIRECTIVE = re.compile(r"#define\b")
 LABEL_PREFIX = re.compile(r"^[A-Za-z_.$][\w.$]*:\s*")
 DATA_SECTIONS = {"data", "bss", "rodata"}  # compared without dots or colons
 SECTION_DIRECTIVES = {"section", "segment"}
-NON_INSTRUCTION_WORDS = {"global", "globl", "extern", "default", "bits"}
+NON_INSTRUCTION_WORDS = {"global", "globl", "extern", "default", "bits", "#define"}
 
 # "line 3" inside a message written by the control unit. Those numbers are
 # 0-based instruction indexes, so they are rewritten before being displayed.
@@ -436,16 +437,18 @@ class Debugger:
                 "Original source not used: the control unit has no program loaded."
             )
             return False  # nothing was loaded, so there is nothing to match
-        self._source = (
+        raw_source = (
             source.splitlines()
             if isinstance(source, str)
             else [line.rstrip("\r\n") for line in source]
         )
+        self._source = raw_source
         if source_map is not None:
             mapping: list[int] | None = list(source_map)
             if len(mapping) != len(self.control_unit.text_section) or not all(
-                1 <= n <= len(self._source) for n in mapping
+                1 <= n <= len(raw_source) for n in mapping
             ):
+                self._source = []
                 raise ValueError(
                     "source_map needs one line number per instruction, "
                     "each within the source."
@@ -459,8 +462,20 @@ class Debugger:
                 "showing the parsed lines."
             )
             return False
-        self._instruction_lines = mapping
-        self._line_to_index = {line: i for i, line in enumerate(mapping)}
+        mapped_lines = set(mapping)
+        filtered_source: list[str] = []
+        old_to_new: dict[int, int] = {}
+        for old_num, text in enumerate(raw_source, start=1):
+            code = self._strip_comment(text).rstrip()
+            if old_num in mapped_lines or code.strip():
+                old_to_new[old_num] = len(filtered_source) + 1
+                filtered_source.append(code)
+
+        self._source = filtered_source
+        self._instruction_lines = [old_to_new[n] for n in mapping]
+        self._line_to_index = {
+            line: i for i, line in enumerate(self._instruction_lines)
+        }
         self.source_note = "Showing the original source."
         return True
 
@@ -537,17 +552,30 @@ class Debugger:
     # --- Matching the original source to the parsed program ---
 
     @staticmethod
-    def _strip_comment(line: str) -> str:
+    def _split_comment(line: str) -> tuple[str, str]:
+        """Split a source line into (code, comment), honoring quotes, escapes, and #define."""
         quote = ""
+        escaped = False
         for i, ch in enumerate(line):
+            if escaped:
+                escaped = False
+                continue
             if quote:
-                if ch == quote:
+                if ch == "\\":
+                    escaped = True
+                elif ch == quote:
                     quote = ""
             elif ch in "\"'":
                 quote = ch
-            elif ch in COMMENT_MARKERS:
-                return line[:i]
-        return line
+            elif ch in COMMENT_MARKERS and not (
+                ch == "#" and not line[:i].strip() and DEFINE_DIRECTIVE.match(line, i)
+            ):
+                return line[:i], line[i:]
+        return line, ""
+
+    @classmethod
+    def _strip_comment(cls, line: str) -> str:
+        return cls._split_comment(line)[0]
 
     def _scan_source(self, whole_lines: bool) -> list[tuple[int, str]]:
         """
@@ -635,9 +663,9 @@ class Debugger:
         """
         Every line to show, with its current-line and breakpoint flags.
 
-        With original source these are all the lines of the file (comments and
-        labels included, marked `is_instruction=False`); otherwise one entry
-        per parsed instruction.
+        With original source these are the compacted non-empty, non-comment-only
+        lines of the file (labels included with `is_instruction=False`, numbered
+        sequentially starting at 1); otherwise one entry per parsed instruction.
         """
         rip = self.control_unit.rip
         if self._instruction_lines is None:

@@ -6,7 +6,7 @@ from typing import Any, ClassVar
 from rich.markup import escape
 from rich.text import Text
 from textual.app import App, ComposeResult
-from textual.binding import Binding, BindingType
+from textual.binding import BindingType
 from textual.containers import Horizontal, Vertical
 from textual.widgets import Input, RichLog, Static
 
@@ -68,10 +68,10 @@ class DebugCLI(App[None]):
     BINDINGS: ClassVar[list[BindingType]] = [
         ("q", "quit", "Quit"),
         ("ctrl+t", "toggle_dark", "Toggle Light/Dark"),
+        ("f2", "toggle_mono", "Toggle Mono/Default"),
         ("ctrl+m", "toggle_mono", "Toggle Mono/Default"),
         ("escape", "unfocus_prompt", "Unfocus Prompt"),
         ("i", "focus_prompt", "Focus Prompt"),
-        Binding("enter", "focus_prompt", "Focus Prompt", show=False),
         ("up", "history_up", "Previous Command"),
         ("down", "history_down", "Next Command"),
     ]

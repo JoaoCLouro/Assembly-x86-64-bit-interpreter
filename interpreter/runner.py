@@ -126,6 +126,12 @@ def main() -> None:
             )
             sys.exit(2)
         file = first_arg
+        if not file.endswith(".asm"):
+            print(
+                f"Warning: file '{file}' does not have a .asm extension.",
+                file=sys.stderr,
+            )
+            sys.exit(2)
 
     try:
         # flags is [debugging, strict_mode]

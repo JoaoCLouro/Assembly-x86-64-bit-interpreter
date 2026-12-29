@@ -227,13 +227,12 @@ The Textual interface (`interpreter/_src/clis/debug.py` and its stylesheet `inte
 | `i` | Refocus the Command Prompt (when unfocused) |
 | `Ctrl+T` | Toggle light/dark mode |
 | `F2` | Toggle monochrome/default style (works in all terminals) |
-| `Ctrl+M` | Toggle monochrome/default style on terminals that distinguish `Ctrl+M` from `Enter` |
 | `Up` / `Down` | Cycle command history (when prompt is focused) |
 | `q` | Quit (when prompt is unfocused) |
 
 ### Light, dark, and monochrome modes
 
-Toggle light/dark with `Ctrl+T`, the `theme` command, or the `light`/`dark` shortcuts. Toggle monochrome chrome with `F2`, `Ctrl+M` (on terminals with enhanced keyboard reporting), or `theme mono` / `theme default`. Most legacy terminals send the same key code for `Ctrl+M` and `Enter`, so `F2` is the reliable shortcut. Monochrome switches panel backgrounds, borders, and the arrow/prompt accents to a grayscale palette while keeping syntax highlighting and error colors.
+Toggle light/dark with `Ctrl+T`, the `theme` command, or the `light`/`dark` shortcuts. Toggle monochrome chrome with the `F2` key or `theme mono` / `theme default` on the prompt. Monochrome switches panel backgrounds, borders, and the arrow/prompt accents to a grayscale palette while keeping syntax highlighting and error colors.
 
 Existing `Output Log` and `Output Terminal` entries re-render automatically when switching styles. In light mode, most UI and syntax colors use exact RGB inverses (`color ^ 0xFFFFFF`) with deliberate exceptions: cyan arrows/prompts and red keywords/errors are darkened to keep their hues, and instructions stay green rather than inverting to muted purple.
 

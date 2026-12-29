@@ -69,7 +69,6 @@ class DebugCLI(App[None]):
         ("q", "quit", "Quit"),
         ("ctrl+t", "toggle_dark", "Toggle Light/Dark"),
         ("f2", "toggle_mono", "Toggle Mono/Default"),
-        ("ctrl+m", "toggle_mono", "Toggle Mono/Default"),
         ("escape", "unfocus_prompt", "Unfocus Prompt"),
         ("i", "focus_prompt", "Focus Prompt"),
         ("up", "history_up", "Previous Command"),

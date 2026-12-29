@@ -212,9 +212,9 @@ resources. It exposes command parsing (`parse`, `submit`), execution controls
 The plain `repl()` and Textual `DebugCLI` are front ends over those methods.
 `attach_source()` maps original source lines to decoded instructions and
 compacts the display by stripping comments and blank lines, keeping displayed
-line numbers aligned with breakpoints and stop messages. Program stdout/stderr
-is intercepted through `Syscall.on_write` so debugger styles and panels can
-present it without writing directly to the terminal. See
+line numbers aligned with breakpoints and stop messages. Program stdout and
+stderr are intercepted separately through `Syscall.on_write` so debugger styles
+and panels can route them without writing directly to the terminal. See
 [Debugger](debugger.md).
 
 ## Build and packaging

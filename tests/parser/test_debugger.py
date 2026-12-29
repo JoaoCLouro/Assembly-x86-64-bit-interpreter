@@ -23,6 +23,8 @@ from typing import ClassVar
 
 import pytest
 
+from interpreter._src.helpers.storage import Storage
+
 DEBUGGER_MODULE = "interpreter._src.parsing.debugger"
 
 # What the fake memory raises when asked for an unmapped address: the same
@@ -1271,6 +1273,125 @@ class TestSourceLines:
         assert Debugger(cu).source_lines()[0].text == "_start:"
 
 
+class TestCommentSplitting:
+    @pytest.mark.parametrize(
+        "line, code, comment",
+        [
+            ("    mov rax, 1 ; comment", "    mov rax, 1 ", "; comment"),
+            ('    msg: db "a;b" ; tail', '    msg: db "a;b" ', "; tail"),
+            ("    msg: db 'a;b' ; tail", "    msg: db 'a;b' ", "; tail"),
+            (r'    msg: db "a\"; b" ; tail', r'    msg: db "a\"', '; b" ; tail'),
+            ("#define LIMIT 5", "#define LIMIT 5", ""),
+            ("    mov rax, 1 # not a comment", "    mov rax, 1 # not a comment", ""),
+        ],
+    )
+    def test_matches_parser_comment_rules(self, line, code, comment):
+        # Regression: the debugger used to honor backslash escapes and treat #
+        # as a comment marker, unlike Storage.strip_comment used by the parser.
+        assert Storage.strip_comment(line) == code
+        assert Debugger._split_comment(line) == (code, comment)
+
+
+class TestAttachSource:
+    @staticmethod
+    def make_control_unit(tokens_by_line, rip=0):
+        cu = FakeControlUnit(program_length=len(tokens_by_line), rip=rip)
+        cu.text_section = tokens_by_line
+        return cu
+
+    def test_compacts_blank_and_comment_lines_and_remaps_breakpoints(self):
+        source = (
+            "; header comment\n"
+            "\n"
+            "#define LIMIT 5\n"
+            "section .text\n"
+            "global _start\n"
+            "\n"
+            "_start: ; entry point\n"
+            "    mov rax, 1   ; syscall number\n"
+            "    mov rbx, 2\n"
+            "    syscall\n"
+        )
+        cu = self.make_control_unit(
+            [
+                ["#define", "LIMIT", "5"],
+                ["section", ".text"],
+                ["global", "_start"],
+                ["_start:"],
+                ["mov", "rax", "1"],
+                ["mov", "rbx", "2"],
+                ["syscall"],
+            ],
+            rip=3,
+        )
+        debugger = Debugger(cu)
+
+        assert debugger.attach_source(source) is True
+        assert debugger.maps_to_source
+        assert debugger.source_note == "Showing the original source."
+        lines = debugger.source_lines()
+        assert [(line.number, line.text) for line in lines] == [
+            (1, "#define LIMIT 5"),
+            (2, "section .text"),
+            (3, "global _start"),
+            (4, "_start:"),
+            (5, "    mov rax, 1"),
+            (6, "    mov rbx, 2"),
+            (7, "    syscall"),
+        ]
+        current = debugger.current_line()
+        assert (current.number, current.text) == (4, "_start:")
+
+        assert debugger.add_breakpoint(6) is True
+        assert debugger.breakpoints == {5}
+        assert debugger.breakpoint_lines() == [6]
+
+    def test_explicit_source_map_uses_supplied_physical_lines(self):
+        source = "; comment\n_start:\n    mov rax, 1 ; inline\n    syscall\n"
+        cu = self.make_control_unit([["_start:"], ["mov", "rax", "1"], ["syscall"]])
+        debugger = Debugger(cu)
+
+        assert debugger.attach_source(source, source_map=[2, 3, 4]) is True
+        assert [line.text for line in debugger.source_lines()] == [
+            "_start:",
+            "    mov rax, 1",
+            "    syscall",
+        ]
+
+    def test_no_program_loaded_reports_why_source_was_not_used(self):
+        debugger = Debugger(FakeControlUnit(program_length=0))
+
+        assert debugger.attach_source("; empty program\n") is False
+        assert debugger.maps_to_source is False
+        assert "no program loaded" in debugger.source_note
+
+    def test_mismatch_falls_back_to_parsed_lines(self):
+        cu = self.make_control_unit([["mov", "rax", "1"]])
+        debugger = Debugger(cu)
+
+        assert debugger.attach_source("section .text\n    add rax, 1\n") is False
+        assert debugger.maps_to_source is False
+        assert debugger.source_note.startswith("Original source not matched")
+        assert debugger.source_lines()[0].text == "mov rax, 1"
+
+    def test_invalid_source_map_clears_previous_attachment_and_note(self):
+        source = "section .text\n_start:\n    mov rax, 1\n    syscall\n"
+        cu = self.make_control_unit(
+            [["section", ".text"], ["_start:"], ["mov", "rax", "1"], ["syscall"]]
+        )
+        debugger = Debugger(cu)
+        assert debugger.attach_source(source) is True
+
+        with pytest.raises(ValueError, match="source_map"):
+            debugger.attach_source(source, source_map=[1, 2])
+
+        assert debugger.maps_to_source is False
+        assert debugger.source_note == (
+            "No original source attached; showing the parsed lines."
+        )
+        assert debugger.source_lines()[0].text == "section .text"
+
+
 class TestCurrentLine:
     def test_is_the_line_at_rip(self, debugger, cu):
         cu.rip = 4
@@ -1509,6 +1630,27 @@ class TestProgramOutputCapture:
     def test_nothing_is_captured_when_nothing_prints(self, debugger):
         debugger.continue_execution()
         assert debugger.take_output() == ""
+        assert debugger.take_error_output() == ""
+
+    def test_stdout_and_stderr_are_captured_separately(self):
+        class FakeSyscall:
+            on_write = None
+
+        cu = FakeControlUnit()
+        cu.syscall = FakeSyscall()
+
+        def emit():
+            cu.syscall.on_write(1, b"out\n")
+            cu.syscall.on_write(2, b"err\n")
+
+        cu.on_rip[0] = emit
+        debugger = Debugger(cu)
+        debugger.step()
+
+        assert debugger.take_output() == "out\n"
+        assert debugger.take_error_output() == "err\n"
+        assert debugger.take_output() == ""
+        assert debugger.take_error_output() == ""
 
 
 # ---------------------------------------------------------------------------
@@ -1612,7 +1754,8 @@ class TestResultBasics:
 
     def test_defaults(self):
         r = CommandResult(Command.RUN)
-        assert r.ok and r.lines == [] and r.output == "" and r.stop is None
+        assert r.ok and r.lines == [] and r.output == "" and r.stderr == ""
+        assert r.stop is None
         assert r.registers is None and r.memory is None and r.breakpoints is None
         assert r.radix is None and r.quit is False
 
@@ -1776,6 +1919,24 @@ class TestStopResult:
         stop = d.run_chunk(3)
         assert d.stop_result(None, Stop(StopReason.FINISHED)).output == "hi\n"
         assert stop is None
+
+    def test_collects_stdout_and_stderr_separately(self):
+        class FakeSyscall:
+            on_write = None
+
+        cu = FakeControlUnit(program_length=1)
+        cu.syscall = FakeSyscall()
+
+        def emit():
+            cu.syscall.on_write(1, b"out\n")
+            cu.syscall.on_write(2, b"err\n")
+
+        cu.on_rip[0] = emit
+        d = Debugger(cu)
+        stop = d.run_chunk(1)
+        result = d.stop_result(Command.STEP, stop)
+        assert result.output == "out\n"
+        assert result.stderr == "err\n"
 
 
 class TestExecuteRegisters:

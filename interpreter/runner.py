@@ -72,6 +72,11 @@ def _is_known_flag(token: str) -> bool:
     )
 
 
+def _has_asm_extension(file_path: str) -> bool:
+    """Return True if file_path has a .asm extension, ignoring case."""
+    return file_path.lower().endswith(".asm")
+
+
 def main() -> None:
     """
     Main function to initialize and run the assembly interpreter.
@@ -126,9 +131,9 @@ def main() -> None:
             )
             sys.exit(2)
         file = first_arg
-        if not file.endswith(".asm"):
+        if not _has_asm_extension(file):
             print(
-                f"Warning: file '{file}' does not have a .asm extension.",
+                f"Error: file '{file}' does not have a .asm extension.",
                 file=sys.stderr,
             )
             sys.exit(2)
@@ -190,7 +195,7 @@ def main() -> None:
 
 def get_file() -> str:
     """
-    Prompt the user until a path to an existing assembly file is provided.
+    Prompt the user until a path to an existing .asm file is provided.
 
     :return: The validated file path
     :rtype: str
@@ -203,15 +208,18 @@ def get_file() -> str:
 
 def valid_file(file_path: str) -> bool:
     """
-    Check if the provided file path points to a valid file.
+    Check if the provided file path points to an existing .asm file.
 
     :param file_path: Path to the file to be checked
     :type file_path: str
-    :return: True if the file exists, False otherwise
+    :return: True if the file exists and has a .asm extension, False otherwise
     :rtype: bool
     """
     if not os.path.isfile(file_path):
         print("File not found. Please try again.\n")
+        return False
+    if not _has_asm_extension(file_path):
+        print(f"File '{file_path}' does not have a .asm extension. Please try again.\n")
         return False
     return True
 

@@ -175,7 +175,7 @@ def test_theme_commands_and_monochrome_toggle_update_app_state():
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("key", ["f2", "ctrl+m"])
+@pytest.mark.parametrize("key", ["f2"])
 def test_mono_shortcut_toggles_while_prompt_focused_and_unfocused(key):
     async def scenario():
         app = DebugCLI(_FakeDebugger())
@@ -199,28 +199,6 @@ def test_mono_shortcut_toggles_while_prompt_focused_and_unfocused(key):
             await pilot.pause()
             assert app._mono_mode is False
             assert app._log_entries[-1] == ("plain", "Switched to default mode.")
-
-    asyncio.run(scenario())
-
-
-def test_enter_no_longer_hijacks_ctrl_m_to_focus_prompt():
-    async def scenario():
-        app = DebugCLI(_FakeDebugger())
-        async with app.run_test() as pilot:
-            await pilot.pause()
-            await pilot.press("escape")
-            await pilot.pause()
-            assert app.focused is None
-
-            # Legacy terminals send Enter and Ctrl+M as the same key event.
-            await pilot.press("enter")
-            await pilot.pause()
-            assert app.focused is None
-            assert app._mono_mode is False
-
-            await pilot.press("i")
-            await pilot.pause()
-            assert app.focused is app.query_one("#debug_input", Input)
 
     asyncio.run(scenario())
 

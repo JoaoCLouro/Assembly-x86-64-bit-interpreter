@@ -10,11 +10,13 @@ from textual.binding import Binding, BindingType
 from textual.containers import Horizontal, Vertical
 from textual.widgets import Input, RichLog, Static
 
+from interpreter._src.helpers.storage import Storage
 from interpreter._src.parsing.debugger import (
     Command,
     CommandResult,
     Debugger,
     InvalidCommandError,
+    Stop,
     StopReason,
 )
 from interpreter._src.parsing.patter_matching_helpers import (
@@ -210,12 +212,7 @@ class DebugCLI(App[None]):
     def _render_terminal_entry(
         self, terminal_log: RichLog, kind: str, content: str
     ) -> None:
-        if kind == "error":
-            terminal_log.write(Text(content, style=self._error_style))
-        elif kind == "status":
-            terminal_log.write(Text(content, style=self._label_style))
-        else:
-            terminal_log.write(content)
+        terminal_log.write(content)
 
     def _write_terminal(
         self,
@@ -409,6 +406,10 @@ class DebugCLI(App[None]):
             stdout_text = result.output.removesuffix("\n")
             self._write_terminal("stdout", stdout_text, terminal_log)
 
+        if result.stderr:
+            stderr_text = result.stderr.removesuffix("\n")
+            self._write_log("error", stderr_text, output_log)
+
         self.update_panels()
 
         if result.quit:
@@ -420,11 +421,19 @@ class DebugCLI(App[None]):
             StopReason.EXITED,
             StopReason.FAULT,
         ):
+            stop_kind = "error" if self._is_error_stop(result.stop) else "plain"
             self._write_log(
-                "error",
+                stop_kind,
                 f"\nExecution stopped: {result.stop.reason.value}",
                 output_log,
             )
+
+    @staticmethod
+    def _is_error_stop(stop: Stop) -> bool:
+        """Return True when a stop should be shown as an error rather than status."""
+        if stop.reason is StopReason.FAULT:
+            return True
+        return stop.reason is StopReason.EXITED and stop.exit_code != 0
 
     def _set_theme(self, mode: str, output_log: RichLog) -> None:
         if mode in ("mono", "default"):
@@ -580,23 +589,8 @@ class DebugCLI(App[None]):
 
     @staticmethod
     def _split_comment(line: str) -> tuple[str, str]:
-        quote: str | None = None
-        escaped = False
-        for i, ch in enumerate(line):
-            if escaped:
-                escaped = False
-                continue
-            if quote is not None:
-                if ch == "\\":
-                    escaped = True
-                elif ch == quote:
-                    quote = None
-                continue
-            if ch in ("'", '"'):
-                quote = ch
-            elif ch == ";":
-                return line[:i], line[i:]
-        return line, ""
+        code = Storage.strip_comment(line)
+        return code, line[len(code) :]
 
     @classmethod
     def _append_highlighted_code(

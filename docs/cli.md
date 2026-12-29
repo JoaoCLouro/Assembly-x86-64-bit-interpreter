@@ -28,11 +28,11 @@ interpreter [<path-to-assembly-file>] [flags] [-- program-args...]
 ```
 
 * The assembly file must be the **first positional argument**. A path
-  supplied on the command line must exist and end in lowercase `.asm`;
-  otherwise the runner prints an error/warning to stderr and exits with code
-  `2`. If the path is omitted entirely (`interpreter` with no arguments), the
-  runner prompts repeatedly for a path to an existing file; that prompt does
-  not enforce the `.asm` extension.
+  supplied on the command line must exist and end in `.asm` (ignoring case);
+  otherwise the runner prints an error to stderr and exits with code `2`. If
+  the path is omitted entirely (`interpreter` with no arguments), the runner
+  prompts repeatedly until an existing `.asm` file is supplied; missing files
+  and other extensions are rejected and re-prompt.
 * Flags come after the file path and before the first `--`.
 * The first `--` ends interpreter option parsing. Every token after it is
   forwarded **verbatim** to the simulated program as `argv`, including
@@ -77,9 +77,9 @@ to passing the flags separately. `-d` wins over `-s` for debug mode, though
 * A missing or nonexistent supplied assembly path exits with code `2`. A
   non-option first argument that does not exist is reported as a missing
   assembly file.
-* A supplied existing file whose name does not end in `.asm` (case-sensitive)
-  prints `Warning: file '<path>' does not have a .asm extension.` to stderr
-  and exits with code `2`.
+* A supplied existing file whose name does not end in `.asm` (case-insensitive)
+  prints `Error: file '<path>' does not have a .asm extension.` to stderr and
+  exits with code `2`.
 
 ### Interactive prompts
 
@@ -106,7 +106,7 @@ empty (`program.asm --` passes no arguments and does not prompt).
 ## Execution flow
 
 1. Parse CLI tokens and validate the first assembly file path, including the
-   `.asm` extension check for a supplied path.
+   `.asm` extension check for both supplied and prompted paths.
 2. `Storage.clean_cache()` clears intermediate files from the per-process
    cache (see [Storage](storage.md)).
 3. `Segment_Mapper` converts, tokenizes, maps, and validates the program.

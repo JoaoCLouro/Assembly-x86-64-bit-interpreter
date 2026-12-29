@@ -50,9 +50,11 @@ to restore the Python extensions.
 | `tests/test_runner_debug_source.py` | Debug mode attaches original source for the TUI (which then compacts comments/blank lines) |
 | `tests/test_runner_export_state.py` | CLI JSON export success and `OSError` handling |
 | `tests/test_runner_invalid_path.py` | Missing supplied path exits instead of prompting |
+| `tests/test_runner_extension_validation.py` | `.asm` extension validation for supplied, case-insensitive, and prompted paths |
 | `tests/test_interpreter_api_args.py` | `Interpreter(..., args=...)` never prompts |
 | `tests/test_interpreter_api_state.py` | Supported/unsupported state bases and `to_json` validation |
 | `tests/test_debug_cli_chunked_run.py` | Chunked `DebugCLI` runs until a stop and reports progress |
+| `tests/test_debug_cli_output_and_theme.py` | `DebugCLI` stdout/stderr routing, stop styling, theme/monochrome commands |
 | `tests/parser/test_segment_mapper.py` | Section layouts, declarations, constants (`equ`/`#define`/`$-label`), tokenization, labels, memory writes, stack/address validation |
 | `tests/parser/test_instruction_parsing.py` | Register/memory/number/label recognition, operand shapes, size prefixes, register widths |
 | `tests/parser/test_control_unit.py` | Fetch/decode/dispatch, functional-unit routing, stepping, `run()`, error mapping, state printing |
@@ -112,10 +114,11 @@ Integration fixture mapping:
 | `sections_state.asm` | `test_sections_state.py` |
 | `stack_call.asm` | `test_stack_call.py` |
 | `syscall_write.asm` | `test_syscall_write.py` |
+| `comment_parsing.asm` | `test_comment_parsing.py` |
 
 Other `.asm` files in `tests/asm_files/` are used by unit tests or manual
 checks (for example `flags_setting.asm`, `mul_div_shifts.asm`,
-`negative_immediates.asm`, `comment_parsing.asm`, and `syscall_exit.asm`).
+`negative_immediates.asm`, and `syscall_exit.asm`).
 
 ## C tests
 

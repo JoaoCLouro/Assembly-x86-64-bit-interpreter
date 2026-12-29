@@ -24,6 +24,7 @@ from collections.abc import Generator, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 
+from interpreter._src.helpers.storage import Storage
 from interpreter._src.parsing.control_unit import (
     Control_Unit,
     CPUException,
@@ -111,8 +112,6 @@ RADIX_LABELS = {2: "binary", 8: "octal", 10: "decimal", 16: "hexadecimal"}
 # Used to match the original source text to the parsed program (see
 # Debugger._infer_source_map). Anything that does not match makes the debugger
 # fall back to showing the parsed lines instead of guessing.
-COMMENT_MARKERS = (";", "#")
-DEFINE_DIRECTIVE = re.compile(r"#define\b")
 LABEL_PREFIX = re.compile(r"^[A-Za-z_.$][\w.$]*:\s*")
 DATA_SECTIONS = {"data", "bss", "rodata"}  # compared without dots or colons
 SECTION_DIRECTIVES = {"section", "segment"}
@@ -347,13 +346,14 @@ class CommandResult:
     log. The other fields carry the same information as data so a UI can feed
     panels instead of parsing text; only the fields relevant to the command
     are set. Text the emulated program printed while running is in `output`
-    and is not repeated in `lines`.
+    (stdout) or `stderr` and is not repeated in `lines`.
     """
 
     command: Command | None
     lines: list[str] = field(default_factory=list[str])
     ok: bool = True  # False when the command was rejected (bad input, bad address, ...)
     output: str = ""
+    stderr: str = ""
     stop: Stop | None = None  # STEP / RUN / CONTINUE
     registers: dict[str, int | str] | None = None  # INFO_REGISTERS
     memory: dict[int, int | str] | None = None  # EXAMINE: address -> value
@@ -383,7 +383,8 @@ class Debugger:
         - `source_lines`, `current_line`, `program_lines`; `maps_to_source` says
           whether they show the original source (set with
           `attach_source`) or the control unit's parsed lines.
-        - `take_output`: text the emulated program printed since the last call.
+        - `take_output`, `take_error_output`: text the emulated program printed
+          to stdout or stderr since the last call.
         - `repl`: plain-terminal front end.
     """
 
@@ -394,7 +395,8 @@ class Debugger:
         )  # 0-based instruction indexes (compared with rip)
         self.num_rep: int = 10  # base used for register output, changed by `radix`
         self._exit_stop: Stop | None = None
-        self._output = io.StringIO()
+        self._stdout = io.StringIO()
+        self._stderr = io.StringIO()
         self._source: list[str] = []
         self._instruction_lines: list[int] | None = (
             None  # instruction index -> source line
@@ -432,6 +434,7 @@ class Debugger:
         self._source = []
         self._instruction_lines = None
         self._line_to_index = {}
+        self.source_note = "No original source attached; showing the parsed lines."
         if not self.control_unit.text_section:
             self.source_note = (
                 "Original source not used: the control unit has no program loaded."
@@ -553,25 +556,9 @@ class Debugger:
 
     @staticmethod
     def _split_comment(line: str) -> tuple[str, str]:
-        """Split a source line into (code, comment), honoring quotes, escapes, and #define."""
-        quote = ""
-        escaped = False
-        for i, ch in enumerate(line):
-            if escaped:
-                escaped = False
-                continue
-            if quote:
-                if ch == "\\":
-                    escaped = True
-                elif ch == quote:
-                    quote = ""
-            elif ch in "\"'":
-                quote = ch
-            elif ch in COMMENT_MARKERS and not (
-                ch == "#" and not line[:i].strip() and DEFINE_DIRECTIVE.match(line, i)
-            ):
-                return line[:i], line[i:]
-        return line, ""
+        """Split a source line into (code, comment) using the parser's comment rules."""
+        code = Storage.strip_comment(line)
+        return code, line[len(code) :]
 
     @classmethod
     def _strip_comment(cls, line: str) -> str:
@@ -803,18 +790,26 @@ class Debugger:
             if stop is not None:
                 return stop
 
-    def take_output(self) -> str:
-        """Return, and clear, the text the emulated program printed since the last call."""
-        text = self._output.getvalue()
-        self._output.seek(0)
-        self._output.truncate()
+    @staticmethod
+    def _take_stream(buffer: io.StringIO) -> str:
+        text = buffer.getvalue()
+        buffer.seek(0)
+        buffer.truncate()
         return text
+
+    def take_output(self) -> str:
+        """Return, and clear, text the emulated program wrote to stdout since the last call."""
+        return self._take_stream(self._stdout)
+
+    def take_error_output(self) -> str:
+        """Return, and clear, text the emulated program wrote to stderr since the last call."""
+        return self._take_stream(self._stderr)
 
     def _step_once(self) -> Stop | None:
         """Execute one instruction; return a Stop only if it ended the program abnormally."""
-        mark = (
-            self._output.tell()
-        )  # whatever is printed after this belongs to this step
+        # Whatever is printed after these marks belongs to this step.
+        stdout_mark = self._stdout.tell()
+        stderr_mark = self._stderr.tell()
         try:
             self.control_unit._step()  # type: ignore
         except CPUException as e:
@@ -825,25 +820,29 @@ class Debugger:
                 line=self._line_of(self.control_unit.rip),
                 message=self._localize_message(str(e)),
             )
-            self._localize_output_since(mark)
+            self._localize_output_since(stdout_mark, stderr_mark)
         except (CPUExit, SystemExit) as e:
             # The control unit raises CPUExit on bad instructions, a missing
             # exit, etc.; SystemExit is still handled for guest exits and
             # compatibility with custom control-unit front ends.
             self._exit_stop = self._stop_from_exit(e)
-            self._localize_output_since(mark)
+            self._localize_output_since(stdout_mark, stderr_mark)
         return self._exit_stop
 
-    def _localize_output_since(self, mark: int) -> None:
+    def _localize_output_since(self, stdout_mark: int, stderr_mark: int) -> None:
         """
         Rewrite the 0-based 'line N' in what the control unit printed while
         reporting an error. Only text from the failing step is touched, never
         output the program printed earlier.
         """
-        text = self._output.getvalue()
-        self._output.seek(mark)
-        self._output.truncate()
-        self._output.write(self._localize_message(text[mark:]))
+        for buffer, mark in (
+            (self._stdout, stdout_mark),
+            (self._stderr, stderr_mark),
+        ):
+            text = buffer.getvalue()
+            buffer.seek(mark)
+            buffer.truncate()
+            buffer.write(self._localize_message(text[mark:]))
 
     def _stop_from_exit(self, exc: CPUExit | SystemExit) -> Stop:
         code = exc.code
@@ -1133,7 +1132,11 @@ class Debugger:
         `run_chunk` themselves call it once the loop ends.
         """
         return CommandResult(
-            command, self._describe_stop(stop), stop=stop, output=self.take_output()
+            command,
+            self._describe_stop(stop),
+            stop=stop,
+            output=self.take_output(),
+            stderr=self.take_error_output(),
         )
 
     def _describe_stop(self, stop: Stop) -> list[str]:
@@ -1219,8 +1222,9 @@ class Debugger:
                 print("\nQuit (type 'quit' to exit).")
                 continue
             result = self.execute(ec)
-            if result.output:
-                print(result.output, end="" if result.output.endswith("\n") else "\n")
+            for output in (result.output, result.stderr):
+                if output:
+                    print(output, end="" if output.endswith("\n") else "\n")
             for text in result.lines:
                 print(text)
             if result.quit:
@@ -1293,7 +1297,8 @@ class Debugger:
         )
 
     def _capture_write(self, fd: int, data: bytes) -> int:
-        self._output.write(self._decoders[fd].decode(data))
+        buffer = self._stdout if fd == 1 else self._stderr
+        buffer.write(self._decoders[fd].decode(data))
         return len(data)
 
     @contextlib.contextmanager
@@ -1304,7 +1309,7 @@ class Debugger:
         if has_hook:
             syscall.on_write = self._capture_write
         try:
-            with contextlib.redirect_stdout(self._output):
+            with contextlib.redirect_stdout(self._stdout):
                 yield
         finally:
             if has_hook:

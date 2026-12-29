@@ -217,7 +217,7 @@ The Textual interface (`interpreter/_src/clis/debug.py` and its stylesheet `inte
      * Flags appear in x86 bit order (`MSB → LSB`): `O` (OF, bit 11), `S` (SF, bit 7), `Z` (ZF, bit 6), `P` (PF, bit 2), `C` (CF, bit 0). `TF` is omitted.
      * Only **set** (`1`) flags display their letter; unset (`0`) flags render as spaces so positions stay fixed.
      * Spacing adapts automatically on resize (2 spaces normally, dropping to 1 space on narrow panes).
-   * **Output Terminal:** Splits the remaining height below `Registers` to display captured program output (`syscall` write output to `stdout`/`stderr`) only. Command echoes, help/status/error messages, and execution-stop messages appear in the `Output Log` (errors in red there).
+   * **Output Terminal:** Splits the remaining height below `Registers` to display captured program `stdout` (`syscall` writes to fd 1) only. Command echoes, help/status/error messages, execution-stop messages, and guest `stderr` (fd 2) appear in the `Output Log` (errors and guest stderr in red there).
 
 ### Keyboard shortcuts
 
@@ -251,9 +251,11 @@ Existing `Output Log` and `Output Terminal` entries re-render automatically when
 
 If a line is a label, it is shown as the label (`1: _start:`).
 
-In the Textual TUI, command output and status/error lines (including the
-`Execution stopped: ...` message) are written to the `Output Log`; only
-captured program output is written to the `Output Terminal`.
+In the Textual TUI, command output, status/error lines (including the
+`Execution stopped: ...` message), and guest `stderr` are written to the
+`Output Log`; only captured program `stdout` is written to the `Output
+Terminal`. Clean stops and clean exits are shown as status text, while CPU
+faults and nonzero exits are styled as errors.
 
 ## Examples
 
@@ -341,11 +343,11 @@ TUI layout and theme commands:
 ## Notes and limitations
 
 * **`rip` is an instruction index, not a memory address.** Internally it is 0-based; the debugger displays it **1-based** so it matches displayed program line numbers. Breakpoints are compared against it, so `break N` stops at displayed line `N`. Label lines count as lines, so the first line shown can be the `_start:` label. Stepping past it is a no-op. When the original source is attached, displayed line numbers are the compacted source numbers, not physical file lines.
-* **Attached source is compacted for display.** `attach_source()` strips inline comments, removes blank and comment-only lines, keeps labels/directives/`#define` lines, and renumbers the result from 1; instruction mappings, breakpoints, and stop messages are updated to those displayed numbers. For this display, comment stripping recognizes both `;` and `#` markers outside quotes, honors single- and double-quoted strings and backslash escapes inside them, and preserves leading `#define` directives. If source attachment or mapping fails, the debugger shows the parsed program lines instead.
+* **Attached source is compacted for display.** `attach_source()` strips inline comments, removes blank and comment-only lines, keeps labels/directives/`#define` lines, and renumbers the result from 1; instruction mappings, breakpoints, and stop messages are updated to those displayed numbers. Comment stripping matches the parser (`Storage.strip_comment`): `;` starts a comment outside single- or double-quoted strings, backslash escapes are not interpreted when scanning for quotes, and `#` is not treated as a comment marker (so `#define` lines and any other `#` text are preserved). If source attachment or mapping fails, the debugger shows the parsed program lines instead.
 * **Registers in addresses are read as numbers.** `x/4gx $rsp` works in any radix, because the address lookup always uses base 10 internally.
 * **Radix only affects registers.** Use `x/` format letters to choose how memory is shown.
 * **Unreadable memory is reported, not fatal.** Only `MemoryError` from the memory model is turned into a "Cannot access memory" message. Any other exception from it is a bug and propagates.
-* **Program output is captured via `Syscall.on_write`.** During `step()` and `run_chunk()`, the debugger attaches an optional `on_write` callback to `Control_Unit.syscall` (and wraps `sys.stdout`) to capture `fd 1` (`stdout`) and `fd 2` (`stderr`) cross-platform without altering normal execution or OS file descriptors. Real file descriptors (`fd >= 3` from `open()`) continue to call the compiled C library directly.
+* **Program output is captured via `Syscall.on_write`.** During `step()` and `run_chunk()`, the debugger attaches an optional `on_write` callback to `Control_Unit.syscall` (and wraps `sys.stdout`) to capture `fd 1` (`stdout`) and `fd 2` (`stderr`) separately as cross-platform text buffers without altering normal execution or OS file descriptors. Real file descriptors (`fd >= 3` from `open()`) continue to call the compiled C library directly.
 * **CPU exits are caught and turned into stops.** The control unit raises `CPUExit` on some errors, such as a bad instruction or a missing exit (and `SystemExit` from the guest exit syscall). The debugger reports these as a stop (`Program exited with code N`) and carries on without exiting the process.
 * **`quit` does not exit the process.** It ends `repl()` or sets `CommandResult.quit`. The caller decides what happens next.
 * **Errors never end the session.** Only `quit` and Ctrl-D do. Ctrl-C at the prompt prints a reminder instead of quitting.
@@ -365,7 +367,7 @@ Everything except `read_command` and `repl` is free of `print`, `input` and `sys
 | Breakpoints | `add_breakpoint(line)`, `remove_breakpoint(line)`, `breakpoint_lines()` | `bool`, `bool`, `list[int]` (1-based) |
 | Source | `source_lines()`, `current_line()`, `program_lines()` | `SourceLine` objects, or display strings |
 | Settings | `set_radix(base=None)` | The base in effect (queries it when `base` is `None`) |
-| Output | `take_output()` | Program text printed since the last call, then cleared |
+| Output | `take_output()`, `take_error_output()` | Captured `stdout` or `stderr` text since the last call, then cleared |
 | Console | `read_command()`, `repl()` | The only methods that use the terminal |
 
 ### Result types

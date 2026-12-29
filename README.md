@@ -186,9 +186,9 @@ interpreter [<path-to-assembly-file>] [flags] [-- program-args...]
 | `--` | End interpreter flags; forward all remaining tokens verbatim as guest `argv` |
 
 The assembly file must be the first positional argument. A path supplied on
-the command line must exist and end in lowercase `.asm`; any other supplied
-path is rejected with exit code `2`. If the path is omitted entirely, the
-runner prompts for an existing file without checking the extension. See the
+the command line must exist and end in `.asm` (ignoring case); any other
+supplied path is rejected with exit code `2`. If the path is omitted entirely,
+the runner prompts until an existing `.asm` file is supplied. See the
 [CLI reference](docs/cli.md) for prompts, combined short flags, error
 handling, and exact output behavior.
 

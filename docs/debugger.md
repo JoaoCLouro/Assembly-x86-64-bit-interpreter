@@ -6,7 +6,7 @@ It is built in layers so any front end can sit on top of it:
 
 * A **plain-terminal prompt** (`repl()`) is included in the core debugger.
 
-* A **Textual TUI front end** (`DebugCLI` in `debug.py`) sits on top of the same parsing, execution, and data methods, adding syntax highlighting, a split output terminal, a toggleable stack viewer, a compact flags bar, and light/dark themes.
+* A **Textual TUI front end** (`DebugCLI` in `interpreter/_src/clis/debug.py`) sits on top of the same parsing, execution, and data methods, adding syntax highlighting on a compacted source view, a split output terminal, a toggleable stack viewer, a compact flags bar, and light/dark/monochrome styles.
 
 * [Starting the debugger](#starting-the-debugger)
 
@@ -34,7 +34,7 @@ It is built in layers so any front end can sit on top of it:
 
 ## Starting the debugger
 
-The debugger wraps an existing `Control_Unit`. It does not create one.
+The debugger wraps an existing `Control_Unit` (`interpreter._src.parsing.control_unit`). It does not create one. The [architecture guide](architecture.md) shows how `Segment_Mapper`, `Control_Unit`, and the debugger relate.
 
 ```python
 from interpreter._src.parsing.debugger import Debugger
@@ -49,6 +49,10 @@ To launch the Textual TUI from the command line, pass `-d` when running the inte
 ```bash
 uv run interpreter program.asm -d -- arg1 arg2
 ```
+
+In CLI debug mode, the runner attaches the original source to the debugger. The TUI then displays a compacted source view with comments and blank lines removed and lines renumbered; see [Textual TUI](#textual-tui-debugcli) and [Notes and limitations](#notes-and-limitations) for the exact rules.
+
+See the [CLI reference](cli.md) for all interpreter flags and prompting rules, and the [Python API reference](api.md) if you want to run programs programmatically without the debugger UI.
 
 ## Sample session
 
@@ -126,7 +130,7 @@ Bad input never ends the session. You get an error message and the prompt comes 
 
 ### Textual TUI commands
 
-These commands are handled directly by `DebugCLI` (`debug.py`):
+These commands are handled directly by `DebugCLI` (`interpreter/_src/clis/debug.py`):
 
 | Command | Aliases | What it does |
 | --- | --- | --- |
@@ -134,7 +138,7 @@ These commands are handled directly by `DebugCLI` (`debug.py`):
 | `no help` | `nohelp`, `nh` | Hide the Commands help panel |
 | `stack [show\|hide]` | `st`, `st on`, `st off` | Toggle, show, or hide the Stack panel |
 | `no stack` | `nostack`, `nst` | Hide the Stack panel |
-| `theme [light\|dark]` | `light`, `dark` | Toggle or switch between dark and light mode |
+| `theme [light\|dark\|mono\|default]` | `light`, `dark` | Toggle or switch styles: bare `theme` toggles light/dark, `theme mono`/`theme default` switches the monochrome chrome on/off, and `light`/`dark` switch directly |
 
 ### Running
 
@@ -147,6 +151,7 @@ These commands are handled directly by `DebugCLI` (`debug.py`):
 * `break LINE` and `delete LINE` take a positive line number, counted from 1.
 * Setting a breakpoint that already exists, or deleting one that doesn't, is reported and changes nothing.
 * `info breakpoints` lists the lines currently set, in numeric order.
+* When the CLI attaches the original source, line numbers refer to the debugger's compacted display (comments and blank lines removed), not to physical lines in the source file.
 
 ### Registers
 
@@ -196,12 +201,13 @@ The radix applies to **register output**. `x/` has its own format letters and is
 
 ## Textual TUI (`DebugCLI`)
 
-The Textual interface (`interpreter/_src/clis/debug.py` and `debug.tcss`) organizes the session into three columns:
+The Textual interface (`interpreter/_src/clis/debug.py` and its stylesheet `interpreter/_src/clis/debug.tcss`) organizes the session into three columns:
 
 1. **Left — Program Source:**
    * Displays a flush-left cyan `->` arrow on the current line and a `b` marker on breakpoints.
    * Line numbers are right-aligned so the last digit and `:` stay aligned across 1-, 2-, and 3-digit lines.
-   * Syntax highlighting distinguishes **instructions** (green in dark mode, purple in light mode) and **keywords/directives** (red in both modes) while skipping comments and quoted strings.
+   * When the CLI attaches the original source, the view is compacted: blank lines and comment-only lines are removed, inline comments are stripped, and remaining lines are renumbered from 1. Labels, instructions, directives, and `#define` lines are kept. If source attachment fails, the debugger falls back to the parsed program lines.
+   * Syntax highlighting distinguishes **instructions** (green in dark mode, green in light mode) and **keywords/directives** (red in both modes) while skipping comments and quoted strings.
 2. **Center — Commands, Output Log / Stack, and Command Prompt:**
    * **Commands panel:** Toggleable with `help` (`h`) and `no help` (`nh`).
    * **Output Log & Stack panel:** Side-by-side in the middle row. The `Stack` panel starts hidden so `Output Log` spans the full center width; toggle it with `stack` (`st`) or hide it with `no stack` (`nst`). When visible, it shows up to 16 8-byte slots starting at `RSP`, marking `RSP`, `RBP`, or `S/B` (when equal).
@@ -211,7 +217,7 @@ The Textual interface (`interpreter/_src/clis/debug.py` and `debug.tcss`) organi
      * Flags appear in x86 bit order (`MSB → LSB`): `O` (OF, bit 11), `S` (SF, bit 7), `Z` (ZF, bit 6), `P` (PF, bit 2), `C` (CF, bit 0). `TF` is omitted.
      * Only **set** (`1`) flags display their letter; unset (`0`) flags render as spaces so positions stay fixed.
      * Spacing adapts automatically on resize (2 spaces normally, dropping to 1 space on narrow panes).
-   * **Output Terminal:** Splits the remaining height below `Registers` to display program `stdout` / `stderr` (`syscall` write output), rejected command errors, and execution stop messages (errors in red, clean exits in muted text).
+   * **Output Terminal:** Splits the remaining height below `Registers` to display captured program output (`syscall` write output to `stdout`/`stderr`) only. Command echoes, help/status/error messages, and execution-stop messages appear in the `Output Log` (errors in red there).
 
 ### Keyboard shortcuts
 
@@ -220,12 +226,15 @@ The Textual interface (`interpreter/_src/clis/debug.py` and `debug.tcss`) organi
 | `Esc` | Unfocus the Command Prompt |
 | `i` or `Enter` | Refocus the Command Prompt (when unfocused) |
 | `Ctrl+T` | Toggle light/dark mode |
+| `Ctrl+M` | Toggle monochrome/default style |
 | `Up` / `Down` | Cycle command history (when prompt is focused) |
 | `q` | Quit (when prompt is unfocused) |
 
-### Light and dark mode
+### Light, dark, and monochrome modes
 
-Toggle themes with `Ctrl+T` or the `theme [light|dark]` command. Existing `Output Log` and `Output Terminal` entries re-render automatically when switching themes. UI and syntax colors use exact RGB inverses (`color ^ 0xFFFFFF`) in light mode, except cyan (`->`, `>>>`) and red (keywords, errors), which are darkened to keep their hues and remain readable.
+Toggle light/dark with `Ctrl+T`, the `theme` command, or the `light`/`dark` shortcuts. Toggle monochrome chrome with `Ctrl+M` or `theme mono` / `theme default`. Monochrome switches panel backgrounds, borders, and the arrow/prompt accents to a grayscale palette while keeping syntax highlighting and error colors.
+
+Existing `Output Log` and `Output Terminal` entries re-render automatically when switching styles. In light mode, most UI and syntax colors use exact RGB inverses (`color ^ 0xFFFFFF`) with deliberate exceptions: cyan arrows/prompts and red keywords/errors are darkened to keep their hues, and instructions stay green rather than inverting to muted purple.
 
 ## What the debugger prints
 
@@ -241,6 +250,10 @@ Toggle themes with `Ctrl+T` or the `theme [light|dark]` command. Existing `Outpu
 | Problem with a command | The error message, for example `Unknown register: 'foo'.` or `Cannot access memory at 0x9000: ...` |
 
 If a line is a label, it is shown as the label (`1: _start:`).
+
+In the Textual TUI, command output and status/error lines (including the
+`Execution stopped: ...` message) are written to the `Output Log`; only
+captured program output is written to the `Output Terminal`.
 
 ## Examples
 
@@ -307,6 +320,8 @@ TUI layout and theme commands:
 >>> st                        toggle Stack panel
 >>> nst                       hide Stack panel
 >>> theme light               switch to light mode
+>>> theme mono                switch to monochrome chrome
+>>> theme default             return to the default color style
 ```
 
 ## Differences from GDB
@@ -325,7 +340,8 @@ TUI layout and theme commands:
 
 ## Notes and limitations
 
-* **`rip` is an instruction index, not a memory address.** Internally it is 0-based; the debugger displays it **1-based** so it matches program line numbers. Breakpoints are compared against it, so `break N` stops at line `N` of the program. Label lines count as lines, so the first line shown can be the `_start:` label. Stepping past it is a no-op.
+* **`rip` is an instruction index, not a memory address.** Internally it is 0-based; the debugger displays it **1-based** so it matches displayed program line numbers. Breakpoints are compared against it, so `break N` stops at displayed line `N`. Label lines count as lines, so the first line shown can be the `_start:` label. Stepping past it is a no-op. When the original source is attached, displayed line numbers are the compacted source numbers, not physical file lines.
+* **Attached source is compacted for display.** `attach_source()` strips inline comments, removes blank and comment-only lines, keeps labels/directives/`#define` lines, and renumbers the result from 1; instruction mappings, breakpoints, and stop messages are updated to those displayed numbers. For this display, comment stripping recognizes both `;` and `#` markers outside quotes, honors single- and double-quoted strings and backslash escapes inside them, and preserves leading `#define` directives. If source attachment or mapping fails, the debugger shows the parsed program lines instead.
 * **Registers in addresses are read as numbers.** `x/4gx $rsp` works in any radix, because the address lookup always uses base 10 internally.
 * **Radix only affects registers.** Use `x/` format letters to choose how memory is shown.
 * **Unreadable memory is reported, not fatal.** Only `MemoryError` from the memory model is turned into a "Cannot access memory" message. Any other exception from it is a bug and propagates.
@@ -376,7 +392,7 @@ After each command, refresh the panels from `read_registers()`, `source_lines()`
 
 ## Testing
 
-The tests are in `tests/parser/test_debugger.py` and run with `pytest`. They use small fakes of the control unit, register file and memory, so they don't need the compiled C library.
+Core debugger tests are in `tests/parser/test_debugger.py`, and the Textual CLI's chunked-execution behavior is tested in `tests/test_debug_cli_chunked_run.py`. They run with `pytest`; the debugger tests use small fakes of the control unit, register file and memory, so they don't need the compiled C library.
 
 Two settings at the top of the test file may need adjusting:
 
@@ -388,6 +404,13 @@ Two settings at the top of the test file may need adjusting:
 `tests/bridge/test_syscall.py` tests `Syscall.write()` directly; because its fixture constructs `Syscall` via `__new__`, `Syscall.write()` guards `on_write` with `getattr(self, "on_write", None)`.
 
 ## Where to learn more
+
+Project documentation:
+
+* [Assembly language specification](assembly_specs.md) — registers, flags, memory, instruction conditions, and exit codes referenced by debugger output.
+* [Architecture](architecture.md) — how `Segment_Mapper`, `Control_Unit`, functional units, and bridges work together.
+* [CLI reference](cli.md) — launching the debugger with `-d` and forwarding guest arguments after `--`.
+* [Python API reference](api.md) — running a program directly through `Interpreter` without the UI.
 
 Since the command syntax follows GDB, its documentation is the best reference for anything not covered here.
 
